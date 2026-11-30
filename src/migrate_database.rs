@@ -8,6 +8,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use postgres::Client;
 use rusqlite::{Connection, types::Value};
 use std::result::Result as StdResult;
+use std::fs;
+use std::path::Path;
 
 /// converts dates from coredata/sqlite to postgres
 fn coredata_to_postgres_date(value: Option<String>) -> Option<NaiveDate> {
@@ -558,15 +560,55 @@ fn import_archive(src: &Connection, dst: &mut Client) -> Result<()> {
     Ok(())
 }
 
+// takes id / cover_id relation from books table and copies and renames corresponding images into covers
+pub fn migrate_covers(dst: &mut postgres::Client) -> anyhow::Result<()> {
+    let src_dir = Path::new("covers_original");
+    let dest_dir = Path::new("covers");
+
+    if !dest_dir.exists() {
+        fs::create_dir_all(dest_dir)?;
+    }
+
+    // Query all books that have a cover_id
+    let rows = dst.query(
+        "SELECT id, cover_id FROM books WHERE cover_id IS NOT NULL",
+        &[],
+    )?;
+
+    for row in rows {
+        let book_id: i64 = row.get(0);
+        let cover_id: i64 = row.get(1);
+
+        // The source file is named cover_id.jpg
+        let source_filename = format!("{}.jpg", cover_id);
+        let source_path = src_dir.join(&source_filename);
+
+        if source_path.exists() {
+            // The destination file is named id.jpg (where id is the book's primary key)
+            let dest_filename = format!("{}.jpg", book_id);
+            let dest_path = dest_dir.join(dest_filename);
+
+            fs::copy(&source_path, &dest_path)?;
+            //println!("Migrated cover: {} -> {}", source_filename, dest_filename);
+        } else {
+            eprintln!("Warning: Source file {:?} not found for cover_id {}", source_path, cover_id);
+        }
+    }
+
+    Ok(())
+}
+
+
 /// go from sqlite .bookpd file to postgres database
 pub fn migrate(src: &Connection, dst: &mut Client) -> Result<()> {
-    create_schema(dst)?;
-    import_books(src, dst)?;
-    import_collections(src, dst)?;
-    import_links(src, dst)?;
-    import_loans(src, dst)?;
-    import_recent(src, dst)?;
-    import_archive(src, dst)?;
+    // create_schema(dst)?;
+    // import_books(src, dst)?;
+    // import_collections(src, dst)?;
+    // import_links(src, dst)?;
+    // import_loans(src, dst)?;
+    // import_recent(src, dst)?;
+    // import_archive(src, dst)?;
+    migrate_covers(dst)?;
     Ok(())
 }
 

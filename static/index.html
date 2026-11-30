@@ -420,7 +420,7 @@
                     // Cover image
                     const cover = document.createElement("img");
                     cover.className = "book-cover";
-                    cover.src = `../covers/${book.cover_id}.jpg`;
+                    cover.src = `../covers/${book.id}.jpg`;
                     cover.alt = book.title || "Book cover";
 
                     cover.onerror = () => {
@@ -517,8 +517,8 @@
 
             // Update the large cover image
             const coverImg = document.getElementById("modal-cover");
-            if (book.cover_id) {
-                coverImg.src = `../covers/${book.cover_id}.jpg`;
+            if (book.id) {
+                coverImg.src = `../covers/${book.id}.jpg`;
                 coverImg.alt = book.title || "Book cover";
             } else {
                 coverImg.src = "";

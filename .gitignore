@@ -23,5 +23,6 @@ small_tests.rs
 Database.bookpd
 db
 covers/*
+covers_original/*
 temp*
 bookpd_schema.txt
