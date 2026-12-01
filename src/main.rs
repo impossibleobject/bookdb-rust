@@ -444,6 +444,44 @@ async fn update_book(
     }))
 }
 
+
+// Delete a book and its cover image
+async fn delete_book(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+
+    // Delete the book from PostgreSQL
+    let deleted = db
+        .execute(
+            "DELETE FROM books WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Delete database error: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    // Check whether a book was actually deleted
+    if deleted == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    // Delete the associated cover image
+    let cover_path = format!("covers/{}.jpg", id);
+
+    match fs::remove_file(&cover_path).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            eprintln!("Could not delete cover image: {}", e);
+        }
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // execute sql query in browser
 async fn execute_query(
     State(db): State<Db>,
@@ -514,7 +552,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = Router::new()
         .route("/", get(index))
         .route("/api/books", get(list_books).post(create_book))
-        .route("/api/books/{id}", put(update_book))
+        .route("/api/books/{id}", put(update_book).delete(delete_book))
         .route("/api/books/{id}/cover", post(upload_cover))
         .nest_service("/covers", ServeDir::new("covers"))
         .with_state(db);

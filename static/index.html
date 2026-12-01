@@ -68,6 +68,14 @@
             background: #46627e;
         }
 
+        .delete-button {
+            background: #c0392b;
+        }
+
+        .delete-button:hover {
+            background: #922b21;
+        }
+
         .book-row:hover {
             background-color: #e5e7eb;
             border-radius: 4px;
@@ -357,8 +365,18 @@
 
                     <div class="form-buttons">
                         <button type="submit">Save Book</button>
+
                         <button type="button" class="cancel" onclick="closeModal()">
                             Cancel
+                        </button>
+
+                        <button
+                            type="button"
+                            id="delete-book-button"
+                            class="delete-button"
+                            onclick="deleteBook()"
+                            hidden>
+                            Delete Book
                         </button>
                     </div>
                 </form>
@@ -537,15 +555,16 @@
             coverImg.alt = "No cover";
             
             document.getElementById("modal").style.display = "block";
+            document.getElementById("delete-book-button").hidden = true;
         }
 
 
         // Open form with existing book data
-
         function editBook(book) {
             selectedCoverFile = null;
             coverUpload.value = "";
             editingId = book.id;
+            document.getElementById("delete-book-button").hidden = false;
 
             // Update the large cover image
             const coverImg = document.getElementById("modal-cover");
@@ -584,6 +603,45 @@
 
             document.getElementById("modal").style.display =
                 "none";
+        }
+        
+        document.addEventListener("keydown", function(event) {
+            if (event.key === "Escape") {
+                closeModal();
+            }
+        });
+
+        // Delete an existing book
+        async function deleteBook() {
+
+            if (!editingId) return;
+
+            const confirmed = confirm(
+                "Are you sure you want to permanently delete this book?"
+            );
+
+            if (!confirmed) return;
+
+            try {
+                const response = await fetch(
+                    `/api/books/${editingId}`,
+                    {
+                        method: "DELETE"
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error("Could not delete book.");
+                }
+
+                closeModal();
+                editingId = null;
+
+                await loadBooks();
+
+            } catch (error) {
+                alert(error.message);
+            }
         }
 
 
