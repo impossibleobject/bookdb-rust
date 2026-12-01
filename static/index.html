@@ -300,7 +300,14 @@
                 <div style="flex-shrink: 0;">
                     <img id="modal-cover" src="" alt="Cover" 
                         style="width: 200px; height: 300px; object-fit: contain; border: 1px solid #ddd; border-radius: 5px; background: #eee;">
+                    <input
+                        type="file"
+                        id="cover-upload"
+                        accept="image/*"
+                        hidden
+                    >
                 </div>
+                
 
                 <!-- Form Fields Container -->
                 <!-- 'flex: 1' allows this side to take up all remaining horizontal space -->
@@ -358,11 +365,31 @@
             </div>
         </div>
     </div>
+    <!-- hidden input for cover upload, temporary storage till id is assigned on save -->
+
+
 
     <script>
 
         let editingId = null;
         let searchTimer = null;
+        // Cover image upload
+        const modalCover = document.getElementById("modal-cover");
+        const coverUpload = document.getElementById("cover-upload");
+
+        modalCover.addEventListener("click", () => {
+            coverUpload.click();
+        });
+
+        coverUpload.addEventListener("change", () => {
+            const file = coverUpload.files[0];
+            if (!file) return;
+
+            selectedCoverFile = file;
+            modalCover.src = URL.createObjectURL(file);
+        });
+
+        let selectedCoverFile = null;
 
 
         function autoResizeTextarea(textarea) {
@@ -420,7 +447,7 @@
                     // Cover image
                     const cover = document.createElement("img");
                     cover.className = "book-cover";
-                    cover.src = `../covers/${book.id}.jpg`;
+                    cover.src = `/covers/${book.id}.jpg?v=${Date.now()}`;
                     cover.alt = book.title || "Book cover";
 
                     cover.onerror = () => {
@@ -497,8 +524,11 @@
         // Open empty form
 
         function openNewBook() {
+            selectedCoverFile = null;
+            coverUpload.value = "";
+            modalCover.src = "";
+
             editingId = null;
-            document.getElementById("form-title").textContent = "Add New Book";
             document.getElementById("book-form").reset();
             
             // Clear the large cover image
@@ -513,12 +543,14 @@
         // Open form with existing book data
 
         function editBook(book) {
+            selectedCoverFile = null;
+            coverUpload.value = "";
             editingId = book.id;
 
             // Update the large cover image
             const coverImg = document.getElementById("modal-cover");
             if (book.id) {
-                coverImg.src = `../covers/${book.id}.jpg`;
+                coverImg.src = `/covers/${book.id}.jpg?v=${Date.now()}`;
                 coverImg.alt = book.title || "Book cover";
             } else {
                 coverImg.src = "";
@@ -556,7 +588,6 @@
 
 
         // Save new or modified book
-
         document.getElementById("book-form")
             .addEventListener("submit", async event => {
                 event.preventDefault();
@@ -607,8 +638,34 @@
                         );
                     }
 
-                    closeModal();
+                    // For a new book, retrieve its generated PostgreSQL ID
+                    if (!editingId) {
+                        const savedBook = await response.json();
+                        editingId = savedBook.id;
+                    }
 
+                    // Upload the selected cover
+                    if (selectedCoverFile) {
+                        const formData = new FormData();
+                        formData.append("image", selectedCoverFile);
+
+                        const uploadResponse = await fetch(
+                            `/api/books/${editingId}/cover`,
+                            {
+                                method: "POST",
+                                body: formData
+                            }
+                        );
+
+                        if (!uploadResponse.ok) {
+                            throw new Error("Book saved, but cover upload failed.");
+                        }
+                    }
+
+                    selectedCoverFile = null;
+                    coverUpload.value = "";
+
+                    closeModal();
                     await loadBooks();
 
                 } catch (error) {

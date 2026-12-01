@@ -6,16 +6,18 @@ use postgres;
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, Query, State, Multipart},
     http::StatusCode,
     response::Html,
-    routing::{get, put},
+    routing::{get, put, post},
 };
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
+use std::io::Cursor;
+use tokio::fs;
 
 mod migrate_database;
 
@@ -31,8 +33,8 @@ type Db = Arc<Client>;
 #[derive(Debug, Serialize)]
 struct Book {
     id: i64,
-    bookpedia_id: i64,
-    cover_id: Option<i64>,
+    bookpedia_id: Option<i64>,
+    bookpedia_cover_id: Option<i64>,
     title: Option<String>,
     author: Option<String>,
     publishing_house: Option<String>,
@@ -52,8 +54,6 @@ struct Book {
 
 #[derive(Debug, Deserialize)]
 struct BookInput {
-    bookpedia_id: Option<i64>,
-    cover_id: Option<i64>,
     title: Option<String>,
     author: Option<String>,
     publishing_house: Option<String>,
@@ -82,6 +82,92 @@ async fn index() -> Html<&'static str> {
     Html(include_str!("../static/index.html"))
 }
 
+// Upload and save a book cover
+async fn upload_cover(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+    mut multipart: Multipart,
+) -> Result<StatusCode, StatusCode> {
+
+    // Check that the book exists
+    let exists = db
+        .query_opt(
+            "SELECT id FROM books WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Database error: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    if exists.is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+
+    // Extract uploaded image
+    let mut image_data = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?
+    {
+        if field.name() == Some("image") {
+            image_data = Some(
+                field
+                    .bytes()
+                    .await
+                    .map_err(|_| StatusCode::BAD_REQUEST)?
+            );
+            break;
+        }
+    }
+    let image_data = image_data.ok_or(StatusCode::BAD_REQUEST)?;
+
+
+    // Decode image asynchronously (automatically detects original format)
+    let image_bytes = image_data.to_vec();
+
+    let jpeg_data = tokio::task::spawn_blocking(move || {
+        let image = image::load_from_memory(&image_bytes)?;
+        let resized = image.thumbnail(600, 900);
+
+        let mut output = Cursor::new(Vec::new());
+        image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut output,
+            82,
+        )
+        .encode_image(&resized)?;
+
+        Ok::<Vec<u8>, image::ImageError>(output.into_inner())
+    })
+    .await
+    .map_err(|e| {
+        eprintln!("Image processing task failed: {}", e);
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?
+    .map_err(|e| {
+        eprintln!("Image conversion error: {}", e);
+        StatusCode::BAD_REQUEST
+    })?;
+
+    // Ensure covers directory exists
+    fs::create_dir_all("covers")
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // Save as covers/ID.jpg
+    let file_path = format!("covers/{}.jpg", id);
+    tokio::fs::write(&file_path, jpeg_data)
+        .await
+        .map_err(|e| {
+            eprintln!("File write error: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    Ok(StatusCode::OK)
+}
+
 // Retrieve books, optionally filtered by title or author
 async fn list_books(
     State(db): State<Db>,
@@ -95,7 +181,7 @@ async fn list_books(
         SELECT
             id,
             bookpedia_id,
-            cover_id,
+            bookpedia_cover_id,
             title,
             author,
             publishing_house,
@@ -130,7 +216,7 @@ async fn list_books(
         .map(|row| Book {
             id: row.get("id"),
             bookpedia_id: row.get("bookpedia_id"),
-            cover_id: row.get("cover_id"),
+            bookpedia_cover_id: row.get("bookpedia_cover_id"),
             title: row.get("title"),
             author: row.get("author"),
             publishing_house: row.get("publishing_house"),
@@ -162,8 +248,6 @@ async fn create_book(
         .filter(|t| !t.trim().is_empty())
         .ok_or(StatusCode::BAD_REQUEST)?;
 
-    let bookpedia_id = book.bookpedia_id.ok_or(StatusCode::BAD_REQUEST)?;
-    let cover_id = book.cover_id.ok_or(StatusCode::BAD_REQUEST)?;
 
     let extra_fields = book.extra_fields.unwrap_or_else(|| serde_json::json!({}));
 
@@ -172,7 +256,7 @@ async fn create_book(
             "
         INSERT INTO books (
             bookpedia_id,
-            cover_id,
+            bookpedia_cover_id,
             title,
             author,
             publishing_house,
@@ -189,11 +273,11 @@ async fn create_book(
             summary,
             extra_fields
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        VALUES (NULL, NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
         RETURNING
             id,
             bookpedia_id,
-            cover_id,
+            bookpedia_cover_id,
             title,
             author,
             publishing_house,
@@ -211,8 +295,6 @@ async fn create_book(
             extra_fields
         ",
             &[
-                &bookpedia_id,
-                &cover_id,
                 &title,
                 &book.author,
                 &book.publishing_house,
@@ -239,7 +321,7 @@ async fn create_book(
     Ok(Json(Book {
         id: row.get("id"),
         bookpedia_id: row.get("bookpedia_id"),
-        cover_id: row.get("cover_id"),
+        bookpedia_cover_id: row.get("bookpedia_cover_id"),
         title: row.get("title"),
         author: row.get("author"),
         publishing_house: row.get("publishing_house"),
@@ -276,13 +358,12 @@ async fn update_book(
         .query_opt(
             "
         UPDATE books
-        SET
-            cover_id = $1,
-            title = $2,
-            author = $3,
-            publishing_house = $4,
-            series = $5,
-            edition = $6,
+        SET 
+            title = $1,
+            author = $2,
+            publishing_house = $3,
+            series = $4,
+            edition = $5,
             format = $6,
             release_date = $7,
             publisher = $8,
@@ -297,7 +378,7 @@ async fn update_book(
         RETURNING
             id,
             bookpedia_id,
-            cover_id,
+            bookpedia_cover_id,
             title,
             author,
             publishing_house,
@@ -315,7 +396,6 @@ async fn update_book(
             extra_fields
         ",
             &[
-                &book.cover_id,
                 &title,
                 &book.author,
                 &book.publishing_house,
@@ -345,7 +425,7 @@ async fn update_book(
     Ok(Json(Book {
         id: row.get("id"),
         bookpedia_id: row.get("bookpedia_id"),
-        cover_id: row.get("cover_id"),
+        bookpedia_cover_id: row.get("bookpedia_cover_id"),
         title: row.get("title"),
         author: row.get("author"),
         publishing_house: row.get("publishing_house"),
@@ -417,8 +497,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // let source = migrate_database::open_sqlite(&bookpd_path).expect("Release");
 
     // let _ = migrate_database::migrate(&source, &mut target);
-    // let _ = migrate_database::verify(&source, &mut target);
-
 
 
     // run browser interface on localhost
@@ -437,6 +515,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/", get(index))
         .route("/api/books", get(list_books).post(create_book))
         .route("/api/books/{id}", put(update_book))
+        .route("/api/books/{id}/cover", post(upload_cover))
         .nest_service("/covers", ServeDir::new("covers"))
         .with_state(db);
 
