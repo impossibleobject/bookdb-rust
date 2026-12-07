@@ -75,6 +75,8 @@ struct BookInput {
 #[derive(Debug, Deserialize)]
 struct SearchQuery {
     q: Option<String>,
+    sort_by: Option<String>,
+    order: Option<String>,
 }
 
 // Serve browser interface
@@ -169,15 +171,30 @@ async fn upload_cover(
 }
 
 // Retrieve books, optionally filtered by title or author
+
 async fn list_books(
     State(db): State<Db>,
     Query(params): Query<SearchQuery>,
 ) -> Result<Json<Vec<Book>>, StatusCode> {
+
     let search = format!("%{}%", params.q.unwrap_or_default());
 
-    let rows = db
-        .query(
-            "
+    // Whitelist allowed sort columns
+    let sort_column = match params.sort_by.as_deref() {
+        Some("title") => "LOWER(title)",
+        Some("author") => "LOWER(author)",
+        Some("release_date") => "release_date",
+        _ => "LOWER(title)",
+    };
+
+    // Whitelist sort direction
+    let sort_order = match params.order.as_deref() {
+        Some("desc") => "DESC",
+        _ => "ASC",
+    };
+
+    let sql = format!(
+        "
         SELECT
             id,
             bookpedia_id,
@@ -200,11 +217,15 @@ async fn list_books(
         FROM books
         WHERE COALESCE(title, '') ILIKE $1
            OR COALESCE(author, '') ILIKE $1
-        ORDER BY title ASC
+        ORDER BY {} {} NULLS LAST, id ASC
         LIMIT 500
         ",
-            &[&search],
-        )
+        sort_column,
+        sort_order
+    );
+
+    let rows = db
+        .query(&sql, &[&search])
         .await
         .map_err(|e| {
             eprintln!("Database error: {}", e);

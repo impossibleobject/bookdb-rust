@@ -42,6 +42,14 @@
             margin-bottom: 25px;
         }
 
+        .toolbar select {
+            width: 160px;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font: inherit;
+        }
+
         input,
         textarea {
             padding: 6px;
@@ -328,11 +336,24 @@
         <h2>My Library</h2>
 
         <div class="toolbar">
-            <input id="search" class="search" placeholder="Search by title or author...">
+
+            <input id="search" class="search"
+                placeholder="Search by title or author...">
+
+            <select id="sortBy">
+                <option value="title">Title</option>
+                <option value="release_date">Release Date</option>
+                <option value="author">Author</option>
+            </select>
+
+            <button id="sortOrderButton" type="button">
+                ↑ Ascending
+            </button>
 
             <button onclick="openNewBook()">
                 + Add Book
             </button>
+
         </div>
 
         <div id="status">Loading books...</div>
@@ -508,7 +529,7 @@
 
 
     <script>
-
+        let sortOrder = "asc";
         let editingId = null;
         let searchTimer = null;
         // Cover image upload
@@ -547,6 +568,9 @@
             const query =
                 document.getElementById("search").value;
 
+            const sortBy =
+                document.getElementById("sortBy").value;
+
             const status =
                 document.getElementById("status");
 
@@ -554,8 +578,14 @@
 
             try {
 
+                const params = new URLSearchParams({
+                    q: query,
+                    sort_by: sortBy,
+                    order: sortOrder
+                });
+
                 const response = await fetch(
-                    "/api/books?q=" + encodeURIComponent(query)
+                    "/api/books?" + params.toString()
                 );
 
                 if (!response.ok) {
@@ -655,6 +685,26 @@
                 clearTimeout(searchTimer);
 
                 searchTimer = setTimeout(loadBooks, 250);
+            });
+        // Change sorting attribute
+        document.getElementById("sortBy")
+            .addEventListener("change", () => {
+                loadBooks();
+            });
+
+
+        // Toggle ascending / descending
+        document.getElementById("sortOrderButton")
+            .addEventListener("click", () => {
+
+                sortOrder = sortOrder === "asc" ? "desc" : "asc";
+
+                document.getElementById("sortOrderButton").textContent =
+                    sortOrder === "asc"
+                        ? "↑ Ascending"
+                        : "↓ Descending";
+
+                loadBooks();
             });
 
         //resets loan fields when opening a book
