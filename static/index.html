@@ -268,6 +268,51 @@
             text-align: right;
             overflow-wrap: anywhere;
         }
+
+        .tabs {
+            display: flex;
+            gap: 5px;
+            border-bottom: 1px solid #ddd;
+            margin-bottom: 12px;
+        }
+
+        .tab-button {
+            background: #eee;
+            color: #333;
+            border-radius: 5px 5px 0 0;
+        }
+
+        .tab-button.active {
+            background: #34495e;
+            color: white;
+        }
+
+        .tab-content {
+            display: none;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .tab-content.active {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        #loan-history-tab h3 {
+            margin: 8px 0;
+        }
+
+        #loan-history-tab input,
+        #loan-history-tab textarea {
+            width: 100%;
+        }
+
+        #loan-history-tab textarea {
+            min-height: 120px;
+            resize: vertical;
+            background: #f3f4f6;
+        }
     </style>
 </head>
 
@@ -320,64 +365,139 @@
                 <!-- Form Fields Container -->
                 <!-- 'flex: 1' allows this side to take up all remaining horizontal space -->
                 <form id="book-form" style="flex: 1; margin: 0; min-width: 0;">
-                    <div class="form-fields-container">
-                        <input id="title" required style="font-size: 1.2em; font-weight: bold; outline: none;">
+                    <!-- Tabs -->
+                    <div class="tabs">
+                        <button type="button"
+                                class="tab-button active"
+                                onclick="showBookTab('book-details-tab', this)">
+                            Book Details
+                        </button>
 
-                        <label>Author</label>
-                        <input id="author">
-
-                        <label>Publisher</label>
-                        <input id="publisher">
-
-                        <label>Series</label>
-                        <input id="series">
-
-                        <label>Edition</label>
-                        <input id="edition">
-
-                        <label>Format</label>
-                        <input id="format">
-
-                        <label>Release Date</label>
-                        <input id="release_date" type="date">
-
-                        <label>Publishing House</label>
-                        <input id="publishing_house">
-
-                        <label>Genre</label>
-                        <input id="genre">
-
-                        <label>Pages</label>
-                        <input id="pages" type="number">
-
-                        <label>ISBN</label>
-                        <input id="isbn">
-
-                        <label>Topics</label>
-                        <input id="topics">
-
-                        <label>Comments</label>
-                        <textarea id="comments"></textarea>
-
-                        <label>Summary</label>
-                        <textarea id="summary"></textarea>
+                        <button type="button"
+                                class="tab-button"
+                                onclick="showBookTab('loan-history-tab', this)">
+                            Loan History
+                        </button>
                     </div>
 
-                    <div class="form-buttons">
-                        <button type="submit">Save Book</button>
+                    <!-- TAB 1: Existing book details -->
+                    <div id="book-details-tab" class="tab-content active">
+                        <div class="form-fields-container">
+                            <input id="title" required style="font-size: 1.2em; font-weight: bold; outline: none;">
 
-                        <button type="button" class="cancel" onclick="closeModal()">
-                            Cancel
-                        </button>
+                            <label>Author</label>
+                            <input id="author">
 
-                        <button
-                            type="button"
-                            id="delete-book-button"
-                            class="delete-button"
-                            onclick="deleteBook()"
-                            hidden>
-                            Delete Book
-                        </button>
+                            <label>Publisher</label>
+                            <input id="publisher">
+
+                            <label>Series</label>
+                            <input id="series">
+
+                            <label>Edition</label>
+                            <input id="edition">
+
+                            <label>Format</label>
+                            <input id="format">
+
+                            <label>Release Date</label>
+                            <input id="release_date" type="date">
+
+                            <label>Publishing House</label>
+                            <input id="publishing_house">
+
+                            <label>Genre</label>
+                            <input id="genre">
+
+                            <label>Pages</label>
+                            <input id="pages" type="number">
+
+                            <label>ISBN</label>
+                            <input id="isbn">
+
+                            <label>Topics</label>
+                            <input id="topics">
+
+                            <label>Comments</label>
+                            <textarea id="comments"></textarea>
+
+                            <label>Summary</label>
+                            <textarea id="summary"></textarea>
+                        </div>
+                        <div class="form-buttons">
+                            <button type="submit">Save Book</button>
+
+                            <button type="button" class="cancel" onclick="closeModal()">
+                                Cancel
+                            </button>
+
+                            <button
+                                type="button"
+                                id="delete-book-button"
+                                class="delete-button"
+                                onclick="deleteBook()"
+                                hidden>
+                                Delete Book
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- TAB 2: Loan history -->
+                    <div id="loan-history-tab" class="tab-content">
+
+                        <h3>Most Recent Loan</h3>
+
+                        <label>Borrower</label>
+                        <input id="current_borrower"
+                            name="current_borrower"
+                            type="text"
+                            readonly>
+
+                        <label>Loan Date</label>
+                        <input id="current_loan_date"
+                            name="current_loan_date"
+                            type="date"
+                            readonly>
+
+                        <label>Returned At</label>
+                        <input id="current_returned_at"
+                            name="current_returned_at"
+                            type="date"
+                            readonly>
+
+                        <hr>
+
+                        <h3>Previous Loan History</h3>
+
+                        <textarea id="previous_loans"
+                                name="previous_loans"
+                                rows="8"
+                                readonly></textarea>
+
+                        <hr>
+
+                        <h3>Add New Loan</h3>
+
+                        <label>Borrower Name</label>
+                        <input id="borrower_name"
+                            name="borrower_name"
+                            type="text">
+
+                        <label>Loan Date</label>
+                        <input id="loan_date"
+                            name="loan_date"
+                            type="date">
+
+                        <label>Returned At</label>
+                        <input id="returned_at"
+                            name="returned_at"
+                            type="date">
+
+                        <div class="form-buttons">
+                            <button type="button" disabled>
+                                Save Loan (not connected yet)
+                            </button>
+                        </div>
                     </div>
                 </form>
             </div>
@@ -529,7 +649,6 @@
 
 
         // Search while typing
-
         document.getElementById("search")
             .addEventListener("input", () => {
 
@@ -538,9 +657,27 @@
                 searchTimer = setTimeout(loadBooks, 250);
             });
 
+        //resets loan fields when opening a book
+        function resetLoanFields() {
+            document.getElementById("current_borrower").value = "";
+            document.getElementById("current_loan_date").value = "";
+            document.getElementById("current_returned_at").value = "";
+            document.getElementById("previous_loans").value = "";
+
+            document.getElementById("borrower_name").value = "";
+            document.getElementById("loan_date").value = "";
+            document.getElementById("returned_at").value = "";
+
+            // Always start in the Book Details tab
+            const firstTab = document.querySelector(
+                ".tab-button"
+            );
+
+            showBookTab("book-details-tab", firstTab);
+        }
+
 
         // Open empty form
-
         function openNewBook() {
             selectedCoverFile = null;
             coverUpload.value = "";
@@ -556,6 +693,7 @@
             
             document.getElementById("modal").style.display = "block";
             document.getElementById("delete-book-button").hidden = true;
+            resetLoanFields();
         }
 
 
@@ -595,6 +733,7 @@
             autoResizeTextarea(document.getElementById("summary"));
 
             document.getElementById("modal").style.display = "block";
+            resetLoanFields();
         }
 
 
@@ -739,6 +878,20 @@
 
             return value === "" ? null : value;
         }
+
+        function showBookTab(tabId, button) {
+            document.querySelectorAll(".tab-content")
+                .forEach(tab => tab.classList.remove("active"));
+
+            document.querySelectorAll(".tab-button")
+                .forEach(btn => btn.classList.remove("active"));
+
+            document.getElementById(tabId).classList.add("active");
+            button.classList.add("active");
+        
+        
+
+}
 
 
         // Initial load
