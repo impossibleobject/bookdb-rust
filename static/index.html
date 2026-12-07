@@ -130,8 +130,32 @@
             /* Ensure the modal can expand horizontally */
             font-size: 12px;
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
+            align-items: center;
+            gap: 12px;
             min-height: 95vh;
+        }
+
+        .book-nav-button {
+            flex-shrink: 0;
+            width: 42px;
+            height: 65px;
+            padding: 0;
+            font-size: 24px;
+            font-weight: bold;
+            border-radius: 6px;
+            background: #34495e;
+            color: white;
+        }
+
+        .book-nav-button:hover:not(:disabled) {
+            background: #46627e;
+        }
+
+        .book-nav-button:disabled {
+            background: #ccc;
+            color: #888;
+            cursor: not-allowed;
         }
 
         /* Add this to make the form take up all available space */
@@ -366,7 +390,19 @@
     <!-- Book form -->
     <div id="modal" class="modal">
         <div class="modal-content">
+             <!-- Previous book -->
+            <button
+                type="button"
+                id="previous-book"
+                class="book-nav-button"
+                onclick="navigateBook(-1)"
+                title="Previous book">
+                &#10094;
+            </button>
 
+
+
+            <!-- Existing book editor -->
             <!-- Use a flex container that allows the form to grow -->
             <div style="display: flex; gap: 30px; align-items: flex-start; width: 100%;">
                 
@@ -522,6 +558,17 @@
                     </div>
                 </form>
             </div>
+
+
+            <!-- Next book -->
+            <button
+                type="button"
+                id="next-book"
+                class="book-nav-button"
+                onclick="navigateBook(1)"
+                title="Next book">
+                &#10095;
+            </button>
         </div>
     </div>
     <!-- hidden input for cover upload, temporary storage till id is assigned on save -->
@@ -532,6 +579,12 @@
         let sortOrder = "asc";
         let editingId = null;
         let searchTimer = null;
+
+        // Current search results, in their displayed order
+        let currentBooks = [];
+        // Position of the book currently being edited
+        let currentBookIndex = -1;
+
         // Cover image upload
         const modalCover = document.getElementById("modal-cover");
         const coverUpload = document.getElementById("cover-upload");
@@ -593,6 +646,7 @@
                 }
 
                 const books = await response.json();
+                currentBooks = books;
 
                 const container =
                     document.getElementById("books");
@@ -602,7 +656,7 @@
                 status.textContent =
                     books.length + " books found";
 
-                books.forEach(book => {
+                books.forEach((book, index) => {
 
                     // One horizontal row per book
                     const row = document.createElement("div");
@@ -610,8 +664,10 @@
 
                     // Make the entire row clickable to trigger editBook
                     row.style.cursor = "pointer";
-                    row.addEventListener("click", () => editBook(book));
-
+                    row.addEventListener("click", () => {
+                        currentBookIndex = index;
+                        editBook(book);
+                    });
                     // Cover image
                     const cover = document.createElement("img");
                     cover.className = "book-cover";
@@ -734,6 +790,8 @@
             modalCover.src = "";
 
             editingId = null;
+            currentBookIndex = -1;
+            updateBookNavigation();
             document.getElementById("book-form").reset();
             
             // Clear the large cover image
@@ -745,6 +803,46 @@
             document.getElementById("delete-book-button").hidden = true;
             resetLoanFields();
         }
+
+
+        // Update the state of the navigation arrows
+        function updateBookNavigation() {
+
+            const previousButton =
+                document.getElementById("previous-book");
+
+            const nextButton =
+                document.getElementById("next-book");
+
+            // Hide navigation when creating a new book
+            previousButton.hidden = currentBookIndex < 0;
+            nextButton.hidden = currentBookIndex < 0;
+
+            previousButton.disabled = currentBookIndex <= 0;
+
+            nextButton.disabled =
+                currentBookIndex >= currentBooks.length - 1;
+        }
+
+
+        // Navigate to another book in the current search results
+        function navigateBook(direction) {
+
+            const newIndex = currentBookIndex + direction;
+
+            // Check boundaries
+            if (newIndex < 0 || newIndex >= currentBooks.length) {
+                return;
+            }
+
+            // Update current position
+            currentBookIndex = newIndex;
+
+            // Open the selected book
+            editBook(currentBooks[currentBookIndex]);
+
+        }
+
 
 
         // Open form with existing book data
@@ -783,6 +881,7 @@
             autoResizeTextarea(document.getElementById("summary"));
 
             document.getElementById("modal").style.display = "block";
+            updateBookNavigation();
             resetLoanFields();
         }
 
