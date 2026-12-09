@@ -77,6 +77,7 @@ struct SearchQuery {
     q: Option<String>,
     sort_by: Option<String>,
     order: Option<String>,
+    search_fields: Option<String>,
 }
 
 // Serve browser interface
@@ -179,6 +180,39 @@ async fn list_books(
 
     let search = format!("%{}%", params.q.unwrap_or_default());
 
+    // Determine which fields should be searched.
+    // Title and author are the defaults.
+    let selected_fields: Vec<&str> = params
+        .search_fields
+        .as_deref()
+        .unwrap_or("title,author")
+        .split(',')
+        .filter_map(|field| match field.trim() {
+            "title" => Some("title"),
+            "author" => Some("author"),
+            "isbn" => Some("isbn"),
+            "summary" => Some("summary"),
+            "publisher" => Some("publisher"),
+            "comments" => Some("comments"),
+            _ => None,
+        })
+        .collect();
+
+    // If no valid fields were supplied, revert to the defaults.
+    let selected_fields = if selected_fields.is_empty() {
+        vec!["title", "author"]
+    } else {
+        selected_fields
+    };
+
+    // Build the WHERE clause.
+    // The column names come exclusively from the whitelist above.
+    let where_clause = selected_fields
+        .iter()
+        .map(|column| format!("COALESCE({}, '') ILIKE $1", column))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+
     // Whitelist allowed sort columns
     let sort_column = match params.sort_by.as_deref() {
         Some("title") => "LOWER(title)",
@@ -215,11 +249,11 @@ async fn list_books(
             summary,
             extra_fields
         FROM books
-        WHERE COALESCE(title, '') ILIKE $1
-           OR COALESCE(author, '') ILIKE $1
+        WHERE ({})
         ORDER BY {} {} NULLS LAST, id ASC
         LIMIT 500
         ",
+        where_clause,
         sort_column,
         sort_order
     );

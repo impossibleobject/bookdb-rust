@@ -63,6 +63,54 @@
             flex: 1;
         }
 
+        /* Search field dropdown */
+        .search-field-picker {
+            position: relative;
+            flex: 0 0 auto;
+        }
+
+        #search-fields-button {
+            white-space: nowrap;
+            height: 100%;
+        }
+
+        .search-fields-menu {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 0;
+            z-index: 20;
+
+            min-width: 190px;
+            padding: 8px 12px;
+
+            background: white;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+
+            box-shadow: 0 4px 12px #0002;
+        }
+
+        .search-fields-menu[hidden] {
+            display: none;
+        }
+
+        .search-fields-menu label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+
+            padding: 6px 0;
+
+            font-size: 13px;
+            font-weight: normal;
+            cursor: pointer;
+        }
+
+        .search-fields-menu input[type="checkbox"] {
+            width: auto;
+            margin: 0;
+        }
+
         button {
             background: #34495e;
             color: white;
@@ -362,7 +410,68 @@
         <div class="toolbar">
 
             <input id="search" class="search"
-                placeholder="Search by title or author...">
+                placeholder="Search books...">
+
+            <!-- Search field selection -->
+            <div class="search-field-picker" id="search-field-picker">
+
+                <button type="button"
+                        id="search-fields-button"
+                        aria-expanded="false"
+                        aria-controls="search-fields-menu">
+                    Search fields (2) &#9662;
+                </button>
+
+                <div id="search-fields-menu"
+                    class="search-fields-menu"
+                    hidden>
+
+                    <label>
+                        <input type="checkbox"
+                            class="search-field-checkbox"
+                            value="title"
+                            checked>
+                        Title
+                    </label>
+
+                    <label>
+                        <input type="checkbox"
+                            class="search-field-checkbox"
+                            value="author"
+                            checked>
+                        Author
+                    </label>
+
+                    <label>
+                        <input type="checkbox"
+                            class="search-field-checkbox"
+                            value="isbn">
+                        ISBN
+                    </label>
+
+                    <label>
+                        <input type="checkbox"
+                            class="search-field-checkbox"
+                            value="summary">
+                        Summary
+                    </label>
+
+                    <label>
+                        <input type="checkbox"
+                            class="search-field-checkbox"
+                            value="publisher">
+                        Publisher
+                    </label>
+
+                    <label>
+                        <input type="checkbox"
+                            class="search-field-checkbox"
+                            value="comments">
+                        Comments
+                    </label>
+
+                </div>
+            </div>
 
             <select id="sortBy">
                 <option value="title">Title</option>
@@ -589,6 +698,88 @@
         const modalCover = document.getElementById("modal-cover");
         const coverUpload = document.getElementById("cover-upload");
 
+        const searchFieldsButton =
+            document.getElementById("search-fields-button");
+
+        const searchFieldsMenu =
+            document.getElementById("search-fields-menu");
+
+        const searchFieldPicker =
+            document.getElementById("search-field-picker");
+
+
+        // Update the dropdown button to show the number of selected fields
+        function updateSearchFieldsButton() {
+
+            const selectedCount = document.querySelectorAll(
+                ".search-field-checkbox:checked"
+            ).length;
+
+            searchFieldsButton.textContent =
+                `Search fields (${selectedCount}) ▾`;
+        }
+
+
+        // Open or close the dropdown
+        searchFieldsButton.addEventListener("click", () => {
+
+            searchFieldsMenu.hidden = !searchFieldsMenu.hidden;
+
+            searchFieldsButton.setAttribute(
+                "aria-expanded",
+                String(!searchFieldsMenu.hidden)
+            );
+        });
+
+
+        // React to changes in the selected search fields
+        document.querySelectorAll(".search-field-checkbox")
+            .forEach(checkbox => {
+
+                checkbox.addEventListener("change", () => {
+
+                    // Always keep at least one field selected.
+                    // If everything is unchecked, restore the defaults.
+                    const selected = document.querySelectorAll(
+                        ".search-field-checkbox:checked"
+                    );
+
+                    if (selected.length === 0) {
+                        document.querySelector(
+                            '.search-field-checkbox[value="title"]'
+                        ).checked = true;
+
+                        document.querySelector(
+                            '.search-field-checkbox[value="author"]'
+                        ).checked = true;
+                    }
+
+                    updateSearchFieldsButton();
+
+                    // Immediately perform a new search
+                    loadBooks();
+                });
+            });
+
+
+        // Close the dropdown when clicking outside it
+        document.addEventListener("click", event => {
+
+            if (!searchFieldPicker.contains(event.target)) {
+
+                searchFieldsMenu.hidden = true;
+
+                searchFieldsButton.setAttribute(
+                    "aria-expanded",
+                    "false"
+                );
+            }
+        });
+
+
+        // Initialise dropdown text
+        updateSearchFieldsButton();
+
         modalCover.addEventListener("click", () => {
             coverUpload.click();
         });
@@ -631,10 +822,18 @@
 
             try {
 
+                // Get all currently selected search fields
+                const selectedSearchFields = Array.from(
+                    document.querySelectorAll(
+                        ".search-field-checkbox:checked"
+                    )
+                ).map(checkbox => checkbox.value);
+
                 const params = new URLSearchParams({
                     q: query,
                     sort_by: sortBy,
-                    order: sortOrder
+                    order: sortOrder,
+                    search_fields: selectedSearchFields.join(",")
                 });
 
                 const response = await fetch(
@@ -894,7 +1093,16 @@
         }
         
         document.addEventListener("keydown", function(event) {
+
             if (event.key === "Escape") {
+
+                searchFieldsMenu.hidden = true;
+
+                searchFieldsButton.setAttribute(
+                    "aria-expanded",
+                    "false"
+                );
+
                 closeModal();
             }
         });
