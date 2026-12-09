@@ -4,9 +4,12 @@
 //! every original table row and column, including Core Data metadata and custom fields.
 
 use anyhow::{Context, Ok, Result, bail};
-use postgres::Client;
-use rusqlite::{types::Value, Connection};
 use chrono::{DateTime, NaiveDate, Utc};
+use postgres::Client;
+use rusqlite::{Connection, types::Value};
+use std::result::Result as StdResult;
+use std::fs;
+use std::path::Path;
 
 /// converts dates from coredata/sqlite to postgres
 fn coredata_to_postgres_date(value: Option<String>) -> Option<NaiveDate> {
@@ -17,8 +20,8 @@ fn coredata_to_postgres_date(value: Option<String>) -> Option<NaiveDate> {
         .ok()?
         .with_timezone(&Utc);
 
-    let datetime = apple_epoch
-        + chrono::Duration::milliseconds((timestamp * 1000.0).round() as i64);
+    let datetime =
+        apple_epoch + chrono::Duration::milliseconds((timestamp * 1000.0).round() as i64);
 
     Some(datetime.date_naive())
 }
@@ -28,10 +31,7 @@ fn to_i32(value: Option<i64>) -> Option<i32> {
 }
 
 /// shows postgres errors on commandline, skipped explicit handling
-fn print_postgres_error(
-    result: Result<u64, postgres::Error>,
-    source_id: Option<i64>,
-) {
+fn print_postgres_error(result: Result<u64, postgres::Error>, source_id: Option<i64>) {
     if let Err(e) = result {
         eprintln!("ERROR importing Bookpedia record {:?}", source_id);
         eprintln!("PostgreSQL error: {e}");
@@ -43,9 +43,9 @@ fn print_postgres_error(
 pub fn open_sqlite(path: &str) -> Result<Connection> {
     Ok(Connection::open_with_flags(
         path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-            | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    ).with_context(|| format!("opening SQLite source {path}"))?)
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .with_context(|| format!("opening SQLite source {path}"))?)
 }
 
 /// formats table and column names for sql queries
@@ -57,14 +57,18 @@ fn qi(s: &str) -> String {
 pub fn table_names(src: &Connection) -> Result<Vec<String>> {
     let mut stmt = src.prepare(
         "SELECT name FROM sqlite_master
-         WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+         WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
     )?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 pub fn row_count(src: &Connection, table: &str) -> Result<i64> {
-    Ok(src.query_row(&format!("SELECT COUNT(*) FROM {}", qi(table)), [], |r| r.get(0))?)
+    Ok(
+        src.query_row(&format!("SELECT COUNT(*) FROM {}", qi(table)), [], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -75,10 +79,7 @@ struct Column {
 }
 
 /// get vector of rusqlite columns from a specific table
-fn columns(
-    src: &rusqlite::Connection,
-    table: &str,
-) -> anyhow::Result<Vec<Column>> {
+fn columns(src: &rusqlite::Connection, table: &str) -> anyhow::Result<Vec<Column>> {
     let sql = format!("PRAGMA table_info({})", qi(table));
     let mut stmt = src.prepare(&sql)?;
 
@@ -126,18 +127,20 @@ fn json_value(v: &Value) -> String {
         Value::Null => r#"{"sqlite_type":"null","value":null}"#.into(),
         Value::Integer(n) => format!(r#"{{"sqlite_type":"integer","value":{n}}}"#),
         Value::Real(n) => format!(r#"{{"sqlite_type":"real","value":{n}}}"#),
-        Value::Text(s) => format!(
-            r#"{{"sqlite_type":"text","value":"{}"}}"#, json_escape(s)
-        ),
+        Value::Text(s) => format!(r#"{{"sqlite_type":"text","value":"{}"}}"#, json_escape(s)),
         Value::Blob(b) => format!(
-            r#"{{"sqlite_type":"blob","hex":"{}","length":{}}}"#, hex(b), b.len()
+            r#"{{"sqlite_type":"blob","hex":"{}","length":{}}}"#,
+            hex(b),
+            b.len()
         ),
     }
 }
 
 /// get (primary) key for table from rusqlite format
 fn source_key(cols: &[Column], values: &[Value], ordinal: usize) -> String {
-    let preferred = cols.iter().position(|c| c.name == "Z_PK")
+    let preferred = cols
+        .iter()
+        .position(|c| c.name == "Z_PK")
         .or_else(|| cols.iter().position(|c| c.pk_order > 0));
     if let Some(i) = preferred {
         match &values[i] {
@@ -153,12 +156,16 @@ fn source_key(cols: &[Column], values: &[Value], ordinal: usize) -> String {
 /// convert non-included rows into accessible json entry
 fn row_json(cols: &[Column], values: &[Value]) -> serde_json::Value {
     //keep types while avoiding the warning, cheeky, TODO
-    let _types = cols.iter().zip(values).map(|(c, v)| {
-        format!(r#""{}":{}"#, json_escape(&c.declared_type), json_value(v))
-    }).collect::<Vec<_>>();
-    let fields = cols.iter().zip(values).map(|(c, v)| {
-        format!(r#""{}":{}"#, json_escape(&c.name), json_value(v))
-    }).collect::<Vec<_>>();
+    let _types = cols
+        .iter()
+        .zip(values)
+        .map(|(c, v)| format!(r#""{}":{}"#, json_escape(&c.declared_type), json_value(v)))
+        .collect::<Vec<_>>();
+    let fields = cols
+        .iter()
+        .zip(values)
+        .map(|(c, v)| format!(r#""{}":{}"#, json_escape(&c.name), json_value(v)))
+        .collect::<Vec<_>>();
     let str_json: String = format!("{{{}}}", fields.join(","));
     serde_json::from_str::<serde_json::Value>(str_json.as_str()).expect("Reason") //skip error handling
 }
@@ -166,7 +173,11 @@ fn row_json(cols: &[Column], values: &[Value]) -> serde_json::Value {
 /// extract table as vector of columns and matrix of values
 fn read_table(src: &Connection, table: &str) -> Result<(Vec<Column>, Vec<Vec<Value>>)> {
     let cols = columns(src, table)?;
-    let names = cols.iter().map(|c| qi(&c.name)).collect::<Vec<_>>().join(", ");
+    let names = cols
+        .iter()
+        .map(|c| qi(&c.name))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut stmt = src.prepare(&format!("SELECT {names} FROM {}", qi(table)))?;
     let mut rows = stmt.query([])?;
     let mut output = Vec::new();
@@ -182,23 +193,33 @@ fn read_table(src: &Connection, table: &str) -> Result<(Vec<Column>, Vec<Vec<Val
 
 /// basic postgres db (target) schema is defined here
 pub fn create_schema(dst: &mut Client) -> Result<()> {
-    dst.batch_execute(r#"
+    dst.batch_execute(
+        r#"
         CREATE TABLE IF NOT EXISTS books (
             id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-            source_bookpedia_id BIGINT NOT NULL UNIQUE,
+            bookpedia_id BIGINT UNIQUE,
+            bookpedia_cover_id BIGINT,
             title TEXT,
-            isbn TEXT,
-            publisher TEXT,
-            author_text TEXT,
+            author TEXT,
+            publishing_house TEXT,
+            series TEXT,
+            edition TEXT,
+            format TEXT,
             release_date DATE,
-            date_added DATE,
+            publisher TEXT,
+            genre TEXT,
+            pages INTEGER,
+            isbn TEXT,
+            topics TEXT,
+            comments TEXT,
+            summary TEXT,
             extra_fields JSONB NOT NULL DEFAULT '{}'::jsonb,
             extra_data BYTEA
         );
 
         CREATE TABLE IF NOT EXISTS collections (
             id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-            source_bookpedia_id BIGINT NOT NULL UNIQUE,
+            bookpedia_id BIGINT UNIQUE ,
             name TEXT,
             collection_type INTEGER,
             view_type INTEGER,
@@ -218,7 +239,7 @@ pub fn create_schema(dst: &mut Client) -> Result<()> {
 
         CREATE TABLE IF NOT EXISTS book_links (
             id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-            source_bookpedia_id BIGINT UNIQUE,
+            bookpedia_id BIGINT,
             book_id BIGINT REFERENCES books(id) ON DELETE CASCADE,
             position INTEGER,
             name TEXT,
@@ -229,34 +250,17 @@ pub fn create_schema(dst: &mut Client) -> Result<()> {
 
         CREATE TABLE IF NOT EXISTS loan_history (
             id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-            source_bookpedia_id BIGINT UNIQUE,
-            book_source_id BIGINT,
+            bookpedia_id BIGINT UNIQUE,
             related_entry_id BIGINT,
             borrower_name TEXT,
             loan_date DATE,
             returned_at DATE
         );
 
-        CREATE TABLE IF NOT EXISTS recently_used_entries (
-            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-            source_bookpedia_id BIGINT UNIQUE,
-            book_source_id BIGINT,
-            related_entry_id BIGINT,
-            used_at DATE,
-            name TEXT
-        );
-
-        -- Loss-preservation layer: all original tables/columns/values go here.
-        CREATE TABLE IF NOT EXISTS source_archive (
-            source_table TEXT NOT NULL,
-            source_key TEXT NOT NULL,
-            row_data JSONB NOT NULL,
-            PRIMARY KEY (source_table, source_key)
-        );
-
         CREATE INDEX IF NOT EXISTS books_title_idx ON books(title);
         CREATE INDEX IF NOT EXISTS books_isbn_idx ON books(isbn);
-    "#)?;
+    "#,
+    )?;
     Ok(())
 }
 
@@ -299,144 +303,140 @@ fn blob_at(cols: &[Column], row: &[Value], name: &str) -> Option<Vec<u8>> {
 /// and all original fields also remain in `source_archive`.
 fn import_books(src: &Connection, dst: &mut Client) -> Result<()> {
     let names = table_names(src)?;
-    if !names.iter().any(|n| n == "ZENTRY") { return Ok(()); }
+    if !names.iter().any(|n| n == "ZENTRY") {
+        return Ok(());
+    }
     let (cols, rows) = read_table(src, "ZENTRY")?;
     let mut tx = dst.transaction()?;
-    //println!("starting to go through rows {:?}", rows.iter().take(5));
-    //println!("starting to go through cols {:?}", cols.iter().take(5));
 
-    for row in &rows {
-        let source_id = int_at(&cols, row, "Z_PK")
-            .context("ZENTRY row has no integer Z_PK")?;
-        //TODO: left out for now 
-        // Keep every source attribute, tagged with its original SQLite storage class.
-        // let promoted = [
-        //     "Z_PK", "ZTITLE", "ZISBN", "ZPUBLISHER", "ZAUTHOR", "ZRELEASEDATE",
-        //     "ZDATEADDED", "ZEXTRADATA",
-        // ];
-        // let extra = cols.iter().zip(row).filter(|(c, _)| !promoted.contains(&c.name.as_str()))
-        //     .map(|(c, v)| format!(r#""{}":{}"#, json_escape(&c.name), json_value(v)))
-        //     .collect::<Vec<_>>().join(",");
-        let extra_json = serde_json::from_str::<serde_json::Value>("{}")?;
-        
-        
+    for row in &rows {     
+        let source_id: Option<i64> = int_at(&cols, row, "Z_PK");
+        let bookpedia_cover_id = int_at(&cols, row, "ZUID").context("ZENTRY row has no integer ZUID")?;
+        // entries not in extra
+        let promoted = [
+            "Z_PK", "ZUID", "ZTITLE", "ZAUTHOR", "ZPUBLISHER", "ZRELEASEDATE", 
+            "ZSERIES", "ZEDITION", "ZFORMAT", "ZGENRE", "ZPAGES", 
+            "ZISBN", "ZTOPICS", "ZCOMMENTS", "ZSUMMARY", "ZEXTRADATA",
+        ];
+        let mut extra_map = serde_json::Map::new();
+        for (c, v) in cols.iter().zip(row) {
+            if !promoted.contains(&c.name.as_str()) && c.name.as_str() != "Z_PK" {
+                let val = json_value(v);
+                if let StdResult::Ok(parsed) = serde_json::from_str::<serde_json::Value>(&val) {
+                    extra_map.insert(c.name.clone(), parsed);
+                } else {
+                    extra_map.insert(c.name.clone(), serde_json::Value::String(val));
+                }
+            }
+        }
+        let extra_json = serde_json::Value::Object(extra_map);
+
         let result: std::prelude::v1::Result<u64, postgres::Error> = tx.execute(
             r#"INSERT INTO books
-               (source_bookpedia_id,title,isbn,publisher,author_text,release_date,
-                date_added,extra_fields,extra_data)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb, $9)
-               ON CONFLICT (source_bookpedia_id) DO UPDATE SET
-                 title=EXCLUDED.title, isbn=EXCLUDED.isbn, publisher=EXCLUDED.publisher,
-                 author_text=EXCLUDED.author_text, release_date=EXCLUDED.release_date,
-                 date_added=EXCLUDED.date_added, extra_fields=EXCLUDED.extra_fields,
-                 extra_data=EXCLUDED.extra_data"#,
+               (bookpedia_id,bookpedia_cover_id,title,author,publishing_house,series,edition,format,release_date,publisher,genre,pages,isbn,topics,comments,summary,extra_fields,extra_data)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+               ON CONFLICT (bookpedia_id) DO UPDATE SET
+                 bookpedia_cover_id=EXCLUDED.bookpedia_cover_id, title=EXCLUDED.title, author=EXCLUDED.author, publishing_house=EXCLUDED.publishing_house,
+                 series=EXCLUDED.series, edition=EXCLUDED.edition, format=EXCLUDED.format,
+                 release_date=EXCLUDED.release_date, publisher=EXCLUDED.publisher,
+                 genre=EXCLUDED.genre, pages=EXCLUDED.pages, isbn=EXCLUDED.isbn,
+                 topics=EXCLUDED.topics, comments=EXCLUDED.comments, summary=EXCLUDED.summary,
+                 extra_fields=EXCLUDED.extra_fields, extra_data=EXCLUDED.extra_data"#,
             &[
                 &source_id,
-                &text_at(&cols,row,"ZTITLE"),
-                &text_at(&cols,row,"ZISBN"),
-                &text_at(&cols,row,"ZPUBLISHER"),
-                &text_at(&cols,row,"ZAUTHOR"),
-                &coredata_to_postgres_date(text_at(&cols,row,"ZRELEASEDATE")),
-                &coredata_to_postgres_date(text_at(&cols,row,"ZDATEADDED")),
+                &bookpedia_cover_id,
+                &text_at(&cols, row, "ZTITLE"),
+                &text_at(&cols, row, "ZAUTHOR"),
+                &text_at(&cols, row, "ZPLACEPUBLISHED"), // publishing_house (not explicitly in ZENTRY)
+                &text_at(&cols, row, "ZSERIES"),
+                &text_at(&cols, row, "ZEDITION"),
+                &text_at(&cols, row, "ZFORMAT"),
+                &coredata_to_postgres_date(text_at(&cols, row, "ZRELEASEDATE")),
+                &text_at(&cols, row, "ZPUBLISHER"),
+                &text_at(&cols, row, "ZGENRE"),
+                &to_i32(int_at(&cols, row, "ZPAGES")),
+                &text_at(&cols, row, "ZISBN"),
+                &text_at(&cols, row, "ZTOPICS"),
+                &text_at(&cols, row, "ZCOMMENTS"),
+                &text_at(&cols, row, "ZSUMMARY"),
                 &extra_json,
-                &blob_at(&cols,row,"ZEXTRADATA"),
+                &blob_at(&cols, row, "ZEXTRADATA"),
             ],
         );
-        let source_id_option:Option<i64> = Some(source_id);
-        print_postgres_error(result, source_id_option);
-        //println!("finished row {}", source_id);
+        //mainly for debug purposes
+        print_postgres_error(result, source_id);
     }
     tx.commit()?;
     println!("Imported {} books", rows.len());
     Ok(())
 }
 
+
+
 fn import_collections(src: &Connection, dst: &mut Client) -> Result<()> {
     let names = table_names(src)?;
-    if !names.iter().any(|n| n == "ZCOLLECTION") { return Ok(()); }
+    if !names.iter().any(|n| n == "ZCOLLECTION") {
+        return Ok(());
+    }
     let (cols, rows) = read_table(src, "ZCOLLECTION")?;
     let mut tx = dst.transaction()?;
     for row in &rows {
-        let source_id = int_at(&cols,row,"Z_PK").context("ZCOLLECTION row missing Z_PK")?;
+        let source_id = int_at(&cols, row, "Z_PK").context("ZCOLLECTION row missing Z_PK")?;
         let result = tx.execute(
             r#"INSERT INTO collections
-               (source_bookpedia_id,name,collection_type,view_type,parent_source_id,url,
+               (bookpedia_id,name,collection_type,view_type,parent_source_id,url,
                 extra_data,sort_descriptors,visible_columns,predicate_data)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-               ON CONFLICT (source_bookpedia_id) DO UPDATE SET
-                name=EXCLUDED.name, collection_type=EXCLUDED.collection_type,
+               ON CONFLICT (bookpedia_id) DO UPDATE SET
+                bookpedia_id=EXCLUDED.bookpedia_id, name=EXCLUDED.name, collection_type=EXCLUDED.collection_type,
                 view_type=EXCLUDED.view_type, parent_source_id=EXCLUDED.parent_source_id,
                 url=EXCLUDED.url, extra_data=EXCLUDED.extra_data,
                 sort_descriptors=EXCLUDED.sort_descriptors,
                 visible_columns=EXCLUDED.visible_columns, predicate_data=EXCLUDED.predicate_data"#,
             &[
-                &source_id, &text_at(&cols,row,"ZNAME"), &to_i32(int_at(&cols,row,"ZTYPE")),
-                &to_i32(int_at(&cols,row,"ZVIEWTYPE")), &int_at(&cols,row,"ZPARENT"),
-                &text_at(&cols,row,"ZURL"), &blob_at(&cols,row,"ZEXTRADATA"),
-                &blob_at(&cols,row,"ZSORTDESCRIPTORS"), &blob_at(&cols,row,"ZCOLUMNS"),
-                &blob_at(&cols,row,"ZPREDICATEDATA"),
+                &source_id,
+                &text_at(&cols, row, "ZNAME"),
+                &to_i32(int_at(&cols, row, "ZTYPE")),
+                &to_i32(int_at(&cols, row, "ZVIEWTYPE")),
+                &int_at(&cols, row, "ZPARENT"),
+                &text_at(&cols, row, "ZURL"),
+                &blob_at(&cols, row, "ZEXTRADATA"),
+                &blob_at(&cols, row, "ZSORTDESCRIPTORS"),
+                &blob_at(&cols, row, "ZCOLUMNS"),
+                &blob_at(&cols, row, "ZPREDICATEDATA"),
             ],
         );
-        let option_source_id: Option<i64> = Some(source_id);
-        print_postgres_error(result, option_source_id);
+        print_postgres_error(result, Some(source_id));
     }
     tx.commit()?;
     println!("Imported {} collections", rows.len());
     Ok(())
 }
 
-fn import_links(src: &Connection, dst: &mut Client) -> Result<()> {
-    if !table_names(src)?.iter().any(|n| n == "ZLINK") { return Ok(()); }
-    let (cols, rows) = read_table(src, "ZLINK")?;
-    let mut tx = dst.transaction()?;
-    for row in &rows {
-        let source_id = int_at(&cols,row,"Z_PK");
-        let book_source_id = int_at(&cols,row,"ZENTRY");
-        let book_id: Option<i64> = if let Some(source_id) = book_source_id {
-            tx.query_opt("SELECT id FROM books WHERE source_bookpedia_id=$1", &[&source_id])?
-                .map(|r| r.get(0))
-        } else { None };
-        let result  = tx.execute(
-            r#"INSERT INTO book_links
-               (source_bookpedia_id,book_id,position,name,link_type,url,related_entry_id)
-               VALUES ($1,$2,$3,$4,$5,$6,$7)
-               ON CONFLICT (source_bookpedia_id) DO UPDATE SET
-                book_id=EXCLUDED.book_id, position=EXCLUDED.position, name=EXCLUDED.name,
-                link_type=EXCLUDED.link_type, url=EXCLUDED.url,
-                related_entry_id=EXCLUDED.related_entry_id"#,
-            &[
-                &source_id, &book_id, &to_i32(int_at(&cols,row,"ZPOSITION")),
-                &text_at(&cols,row,"ZNAME"), &text_at(&cols,row,"ZTYPE"),
-                &text_at(&cols,row,"ZURL"), &int_at(&cols,row,"Z2_ENTRY"),
-            ],
-        );
-        print_postgres_error(result, source_id);
-    }
-    tx.commit()?;
-    println!("Imported {} links", rows.len());
-    Ok(())
-}
+
 
 fn import_loans(src: &Connection, dst: &mut Client) -> Result<()> {
-    if !table_names(src)?.iter().any(|n| n == "ZLENTENTRY") { return Ok(()); }
+    if !table_names(src)?.iter().any(|n| n == "ZLENTENTRY") {
+        return Ok(());
+    }
     let (cols, rows) = read_table(src, "ZLENTENTRY")?;
     let mut tx = dst.transaction()?;
     for row in &rows {
+        let source_id: Option<i64> = int_at(&cols, row, "Z_PK");
         let result = tx.execute(
             r#"INSERT INTO loan_history
-               (source_bookpedia_id,book_source_id,related_entry_id,borrower_name,loan_date,returned_at)
-               VALUES ($1,$2,$3,$4,$5,$6)
-               ON CONFLICT (source_bookpedia_id) DO UPDATE SET
-                book_source_id=EXCLUDED.book_source_id, related_entry_id=EXCLUDED.related_entry_id,
+               (bookpedia_id,related_entry_id,borrower_name,loan_date,returned_at)
+               VALUES ($1,$2,$3,$4,$5)
+               ON CONFLICT (bookpedia_id) DO UPDATE SET
+                bookpedia_id=EXCLUDED.bookpedia_id, related_entry_id=EXCLUDED.related_entry_id,
                 borrower_name=EXCLUDED.borrower_name, loan_date=EXCLUDED.loan_date,
                 returned_at=EXCLUDED.returned_at"#,
             &[
-                &int_at(&cols,row,"Z_PK"), &int_at(&cols,row,"ZENTRY"),
+                &source_id,
                 &int_at(&cols,row,"Z2_ENTRY"), &text_at(&cols,row,"ZNAME"),
                 &coredata_to_postgres_date(text_at(&cols,row,"ZDATE")), &coredata_to_postgres_date(text_at(&cols,row,"ZRETURNED")),
             ],
         );
-        let source_id = int_at(&cols, row, "Z_PK");
         print_postgres_error(result, source_id);
     }
     tx.commit()?;
@@ -444,121 +444,52 @@ fn import_loans(src: &Connection, dst: &mut Client) -> Result<()> {
     Ok(())
 }
 
-fn import_recent(src: &Connection, dst: &mut Client) -> Result<()> {
-    if !table_names(src)?.iter().any(|n| n == "ZLASTUSED") { return Ok(()); }
-    let (cols, rows) = read_table(src, "ZLASTUSED")?;
-    let mut tx = dst.transaction()?;
-    for row in &rows {
-        let result = tx.execute(
-            r#"INSERT INTO recently_used_entries
-               (source_bookpedia_id,book_source_id,related_entry_id,used_at,name)
-               VALUES ($1,$2,$3,$4,$5)
-               ON CONFLICT (source_bookpedia_id) DO UPDATE SET
-                book_source_id=EXCLUDED.book_source_id, related_entry_id=EXCLUDED.related_entry_id,
-                used_at=EXCLUDED.used_at, name=EXCLUDED.name"#,
-            &[
-                &int_at(&cols,row,"Z_PK"), &int_at(&cols,row,"ZENTRY"),
-                &int_at(&cols,row,"Z2_ENTRY"), &coredata_to_postgres_date(text_at(&cols,row,"ZDATE")),
-                &text_at(&cols,row,"ZNAME"),
-            ],
-        );
-        let source_id = int_at(&cols, row, "Z_PK");
-        print_postgres_error(result, source_id);
+
+// takes id / bookpedia_cover_id relation from books table and copies and renames corresponding images into covers
+pub fn migrate_covers(dst: &mut postgres::Client) -> anyhow::Result<()> {
+    let src_dir = Path::new("covers_original");
+    let dest_dir = Path::new("covers");
+
+    if !dest_dir.exists() {
+        fs::create_dir_all(dest_dir)?;
     }
-    tx.commit()?;
-    println!("Imported {} recently-used rows", rows.len());
+
+    // Query all books that have a bookpedia_cover_id
+    let rows = dst.query(
+        "SELECT id, bookpedia_cover_id FROM books WHERE bookpedia_cover_id IS NOT NULL",
+        &[],
+    )?;
+
+    for row in rows {
+        let book_id: i64 = row.get(0);
+        let bookpedia_cover_id: i64 = row.get(1);
+
+        // The source file is named bookpedia_cover_id.jpg
+        let source_filename = format!("{}.jpg", bookpedia_cover_id);
+        let source_path = src_dir.join(&source_filename);
+
+        if source_path.exists() {
+            // The destination file is named id.jpg (where id is the book's primary key)
+            let dest_filename = format!("{}.jpg", book_id);
+            let dest_path = dest_dir.join(dest_filename);
+
+            fs::copy(&source_path, &dest_path)?;
+            //println!("Migrated cover: {} -> {}", source_filename, dest_filename);
+        } else {
+            eprintln!("Warning: Source file {:?} not found for bookpedia_cover_id {}", source_path, bookpedia_cover_id);
+        }
+    }
+
     Ok(())
 }
 
-/// Store all source rows, including metadata tables and join tables, in an archive.
-/// BLOB bytes are encoded as hex so no source information is silently discarded.
-fn import_archive(src: &Connection, dst: &mut Client) -> Result<()> {
-    for table in table_names(src)? {
-        let (cols, rows) = read_table(src, &table)?;
-        let mut tx = dst.transaction()?;
-        for (ordinal, values) in rows.iter().enumerate() {
-            let key = source_key(&cols, values, ordinal);
-            let data: serde_json::Value = row_json(&cols, values);
-            let result = tx.execute(
-                r#"INSERT INTO source_archive(source_table,source_key,row_data)
-                   VALUES ($1,$2,$3::jsonb)
-                   ON CONFLICT (source_table,source_key) DO UPDATE SET row_data=EXCLUDED.row_data"#,
-                &[&table, &key, &data],
-            );
-            let source_id = Some(42); //leave bogus id since no source_id
-            print_postgres_error(result, source_id);
-        }
-        tx.commit()?;
-        println!("Archived {table}: {} rows", rows.len());
-    }
-    Ok(())
-}
 
 /// go from sqlite .bookpd file to postgres database
 pub fn migrate(src: &Connection, dst: &mut Client) -> Result<()> {
     create_schema(dst)?;
     import_books(src, dst)?;
     import_collections(src, dst)?;
-    import_links(src, dst)?;
     import_loans(src, dst)?;
-    import_recent(src, dst)?;
-    import_archive(src, dst)?;
-    Ok(())
-}
-
-/// Lightweight, incomplete verification: all source table row counts must match the archive,
-/// and the normalized book count must match ZENTRY.
-pub fn verify(src: &Connection, dst: &mut Client) -> Result<()> {
-    println!("\n=== Source-to-archive row counts ===");
-    for table in table_names(src)? {
-        let source_count = row_count(src, &table)?;
-        let archived_count: i64 = dst.query_one(
-            "SELECT COUNT(*) FROM source_archive WHERE source_table=$1",
-            &[&table],
-        )?.get(0);
-        let status = if source_count == archived_count { "OK" } else { "MISMATCH" };
-        println!("{table}: SQLite={source_count}, archive={archived_count} [{status}]");
-        if source_count != archived_count {
-            bail!("archive row-count mismatch for {table}");
-        }
-    }
-
-    if table_names(src)?.iter().any(|t| t == "ZENTRY") {
-        let source_count = row_count(src, "ZENTRY")?;
-        let target_count: i64 = dst.query_one("SELECT COUNT(*) FROM books", &[])?.get(0);
-        println!("books: SQLite ZENTRY={source_count}, PostgreSQL books={target_count}");
-        if source_count != target_count {
-            bail!("normalized book row-count mismatch");
-        }
-
-        println!("\n=== Sample book values ===");
-        let mut stmt = src.prepare(
-            "SELECT Z_PK, ZTITLE, ZISBN, ZPUBLISHER FROM ZENTRY ORDER BY Z_PK LIMIT 5"
-        )?;
-        let samples = stmt.query_map([], |r| -> rusqlite::Result<_> {
-            rusqlite::Result::Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        })?;
-        for sample in samples {
-            let (source_id, title, isbn, publisher) = sample?;
-            let target = dst.query_opt(
-                "SELECT title,isbn,publisher FROM books WHERE source_bookpedia_id=$1",
-                &[&source_id],
-            )?;
-            let target = target.context(format!("missing target book source ID {source_id}"))?;
-            let actual: (Option<String>, Option<String>, Option<String>) =
-                (target.get(0), target.get(1), target.get(2));
-            let expected = (title, isbn, publisher);
-            let matches = expected == actual;
-            println!("source_id={source_id}: expected={expected:?}; actual={actual:?}; {}",
-                if matches { "MATCH" } else { "MISMATCH" });
-            if !matches { bail!("sample field mismatch for source ID {source_id}"); }
-        }
-    }
-    println!("\nVerification passed.");
+    migrate_covers(dst)?;
     Ok(())
 }
