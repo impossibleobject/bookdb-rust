@@ -185,7 +185,11 @@
         }
 
         .book-nav-button {
-            flex-shrink: 0;
+            position: fixed;
+            top: 50%;
+            transform: translateY(-50%);
+            z-index: 20;
+
             width: 42px;
             height: 65px;
             padding: 0;
@@ -194,6 +198,14 @@
             border-radius: 6px;
             background: #34495e;
             color: white;
+        }
+
+        #previous-book {
+            left: 0.5vw;
+        }
+
+        #next-book {
+            right: 0.5vw;
         }
 
         .book-nav-button:hover:not(:disabled) {
@@ -252,7 +264,7 @@
             max-height: 2000px;
             overflow: hidden;
             /* This allows the textarea to take up the full width of its container */
-            width: 100%;
+            width: 90%;
             /* Optional: if you want the text to wrap naturally */
             white-space: pre-wrap;
             word-break: break-word;
