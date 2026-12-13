@@ -672,8 +672,8 @@
                             type="date">
 
                         <div class="form-buttons">
-                            <button type="button" disabled>
-                                Save Loan (not connected yet)
+                            <button type="button" onclick="saveLoanHistory()">
+                                Save Loan Record
                             </button>
                         </div>
                     </div>
@@ -1093,7 +1093,9 @@
 
             document.getElementById("modal").style.display = "block";
             updateBookNavigation();
+
             resetLoanFields();
+            loadLoanHistory();
         }
 
 
@@ -1258,9 +1260,140 @@
             document.getElementById(tabId).classList.add("active");
             button.classList.add("active");
         
+        }
+                
+                
+        function formatLoanDate(date) {
+            if (!date) return "";
+
+            const [year, month, day] = date.substring(0, 10).split("-");
+            return `${day}.${month}.${year}`;
+        }
+
+
+        // Load loans for the currently selected book
+        async function loadLoanHistory() {
+            if (!editingId) return;
+
+            try {
+                const response = await fetch(
+                    `/api/books/${editingId}/loans`
+                );
+
+                if (!response.ok) {
+                    throw new Error("Could not load loan history.");
+                }
+
+                const loans = await response.json();
+
+                if (loans.length === 0) {
+                    document.getElementById("current_borrower").value = "";
+                    document.getElementById("current_loan_date").value = "";
+                    document.getElementById("current_returned_at").value = "";
+                    document.getElementById("previous_loans").value =
+                        "No loan history available.";
+                    return;
+                }
+
+                const current = loans[0];
+
+                // Most recent loan
+                document.getElementById("current_borrower").value =
+                    current?.borrower_name || "";
+
+                document.getElementById("current_loan_date").value =
+                    current?.loan_date || "";
+
+                document.getElementById("current_returned_at").value =
+                    current?.returned_at || "";
+
+                // All older loans
+                const previous = loans.slice(1);
+
+                document.getElementById("previous_loans").value =
+                    previous.map(loan =>
+                        `Borrower: ${loan.borrower_name || ""}\n` +
+                        `Loan date: ${formatLoanDate(loan.loan_date)}\n` +
+                        `Returned: ${formatLoanDate(loan.returned_at) || "Not returned"}`
+                    ).join("\n\n");
+
+            } catch (error) {
+                alert(error.message);
+            }
+        }
+
+
+        // Save a new loan record
+        async function saveLoanHistory() {
+            if (!editingId) {
+                alert("Save the book before adding a loan.");
+                return;
+            }
+
+            const borrower =
+                document.getElementById("borrower_name").value.trim();
+
+            const loanDate =
+                document.getElementById("loan_date").value;
+
+            const returnedAt =
+                document.getElementById("returned_at").value || null;
+
+            if (!borrower || !loanDate) {
+                alert("Please enter a borrower and loan date.");
+                return;
+            }
+
+            if (returnedAt && returnedAt <= loanDate) {
+                alert("The return date must be after the loan date.");
+                return;
+            }
+
+            try {
+                const response = await fetch(
+                    `/api/books/${editingId}/loans`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            borrower_name: borrower,
+                            loan_date: loanDate,
+                            returned_at: returnedAt
+                        })
+                    }
+                );
+
+                if (response.status === 409) {
+                    alert("This loan overlaps with an existing loan.");
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error(
+                        "Could not save loan (HTTP " +
+                        response.status + ")"
+                    );
+                }
+
+                // Clear new-loan fields
+                document.getElementById("borrower_name").value = "";
+                document.getElementById("loan_date").value = "";
+                document.getElementById("returned_at").value = "";
+
+                // Refresh current and previous loan history
+                await loadLoanHistory();
+
+            } catch (error) {
+                alert(error.message);
+            }
+        }
+
+        
         
 
-}
+
 
 
         // Initial load

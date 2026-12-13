@@ -72,6 +72,23 @@ struct BookInput {
 }
 
 
+#[derive(Debug, serde::Serialize)]
+struct LoanRecord {
+    id: i64,
+    book_id: i64,
+    borrower_name: Option<String>,
+    loan_date: Option<chrono::NaiveDate>,
+    returned_at: Option<chrono::NaiveDate>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct NewLoan {
+    borrower_name: String,
+    loan_date: chrono::NaiveDate,
+    returned_at: Option<chrono::NaiveDate>,
+}
+
+
 #[derive(Debug, Deserialize)]
 struct SearchQuery {
     q: Option<String>,
@@ -292,6 +309,8 @@ async fn list_books(
 
     Ok(Json(books))
 }
+
+
 
 //add book to db via browser
 async fn create_book(
@@ -537,6 +556,152 @@ async fn delete_book(
     Ok(StatusCode::NO_CONTENT)
 }
 
+
+
+async fn get_book_loans(
+    axum::extract::State(db): axum::extract::State<Db>,
+    axum::extract::Path(book_id): axum::extract::Path<i64>,
+) -> Result<
+    axum::Json<Vec<LoanRecord>>,
+    axum::http::StatusCode
+> {
+    let rows = db.query(
+        r#"
+        SELECT id, book_id, borrower_name, loan_date, returned_at
+        FROM loan_history
+        WHERE book_id = $1
+        ORDER BY loan_date DESC NULLS LAST, id DESC
+        "#,
+        &[&book_id],
+    ).await.map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let loans = rows.into_iter().map(|row| LoanRecord {
+        id: row.get("id"),
+        book_id: row.get("book_id"),
+        borrower_name: row.get("borrower_name"),
+        loan_date: row.get("loan_date"),
+        returned_at: row.get("returned_at"),
+    }).collect();
+
+    Ok(axum::Json(loans))
+}
+
+
+
+async fn create_book_loan(
+    axum::extract::State(db): axum::extract::State<Db>,
+    axum::extract::Path(book_id): axum::extract::Path<i64>,
+    axum::Json(input): axum::Json<NewLoan>,
+) -> Result<
+    (axum::http::StatusCode, axum::Json<LoanRecord>),
+    axum::http::StatusCode
+> {
+    use axum::http::StatusCode;
+
+    let borrower = input.borrower_name.trim();
+
+    if borrower.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    if let Some(returned) = input.returned_at {
+        if returned <= input.loan_date {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+
+    // Verify that the book exists.
+    let book_exists: bool = db.query_one(
+        "SELECT EXISTS (SELECT 1 FROM books WHERE id = $1)",
+        &[&book_id],
+    ).await
+        .map_err(|e|{
+            eprintln!("Error checking loan overlap: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .get(0);
+
+    if !book_exists {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    
+    // Check for overlapping loan periods.
+    let overlap_row = db.query_one(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM loan_history
+            WHERE book_id = $1
+            AND daterange(
+                loan_date,
+                COALESCE(returned_at + 1, 'infinity'::date),
+                '[)'
+            ) &&
+            daterange(
+                $2::date,
+                COALESCE($3::date + 1, 'infinity'::date),
+                '[)'
+            )
+        )
+        "#,
+        &[&book_id, &input.loan_date, &input.returned_at],
+    )
+    .await
+    .map_err(|e| {
+        eprintln!("Loan overlap check failed: {:#?}", e);
+
+        if let Some(db_error) = e.as_db_error() {
+            eprintln!("SQLSTATE: {:?}", db_error.code());
+            eprintln!("Message: {}", db_error.message());
+            eprintln!("Detail: {:?}", db_error.detail());
+            eprintln!("Hint: {:?}", db_error.hint());
+        }
+
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+
+    let overlap: bool = overlap_row.get(0);
+
+    if overlap {
+        return Err(StatusCode::CONFLICT);
+    }
+
+
+    // Insert a new loan record. PostgreSQL generates its ID.
+    let row = db.query_one(
+        r#"
+        INSERT INTO loan_history
+            (book_id, borrower_name, loan_date, returned_at)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id, book_id, borrower_name, loan_date, returned_at
+        "#,
+        &[
+            &book_id,
+            &borrower,
+            &input.loan_date,
+            &input.returned_at,
+        ],
+    ).await
+    .map_err(|e| {
+        eprintln!("Error inserting loan: {}", e);
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        axum::Json(LoanRecord {
+            id: row.get("id"),
+            book_id: row.get("book_id"),
+            borrower_name: row.get("borrower_name"),
+            loan_date: row.get("loan_date"),
+            returned_at: row.get("returned_at"),
+        }),
+    ))
+}
+
+
+
+
 // execute sql query in browser
 async fn execute_query(
     State(db): State<Db>,
@@ -608,6 +773,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/", get(index))
         .route("/api/books", get(list_books).post(create_book))
         .route("/api/books/{id}", put(update_book).delete(delete_book))
+        .route("/api/books/{id}/loans",get(get_book_loans).post(create_book_loan))
         .route("/api/books/{id}/cover", post(upload_cover))
         .nest_service("/covers", ServeDir::new("covers"))
         .with_state(db);
