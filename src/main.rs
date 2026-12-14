@@ -573,7 +573,10 @@ async fn get_book_loans(
         ORDER BY loan_date DESC NULLS LAST, id DESC
         "#,
         &[&book_id],
-    ).await.map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    ).await.map_err(|e| {
+        eprintln!("Error loading loan history: {}", e);
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    })?;
 
     let loans = rows.into_iter().map(|row| LoanRecord {
         id: row.get("id"),
@@ -616,7 +619,7 @@ async fn create_book_loan(
         &[&book_id],
     ).await
         .map_err(|e|{
-            eprintln!("Error checking loan overlap: {}", e);
+            eprintln!("Error checking book before loan creation: {}", e);
             StatusCode::INTERNAL_SERVER_ERROR
         })?
         .get(0);
@@ -672,8 +675,15 @@ async fn create_book_loan(
     let row = db.query_one(
         r#"
         INSERT INTO loan_history
-            (book_id, borrower_name, loan_date, returned_at)
-        VALUES ($1, $2, $3, $4)
+            (source_book_id, book_id, borrower_name, loan_date, returned_at)
+        SELECT
+            b.bookpedia_id,
+            b.id,
+            $2,
+            $3,
+            $4
+        FROM books b
+        WHERE b.id = $1
         RETURNING id, book_id, borrower_name, loan_date, returned_at
         "#,
         &[
@@ -697,6 +707,140 @@ async fn create_book_loan(
             returned_at: row.get("returned_at"),
         }),
     ))
+}
+
+
+// Update an existing loan record. The loan must belong to the book in the URL.
+async fn update_book_loan(
+    axum::extract::State(db): axum::extract::State<Db>,
+    axum::extract::Path((book_id, loan_id)): axum::extract::Path<(i64, i64)>,
+    axum::Json(input): axum::Json<NewLoan>,
+) -> Result<axum::Json<LoanRecord>, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+
+    let borrower = input.borrower_name.trim();
+    if borrower.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    if let Some(returned) = input.returned_at {
+        if returned <= input.loan_date {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+
+    // Confirm that this loan belongs to this book.
+    let loan_exists: bool = db
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM loan_history WHERE id = $1 AND book_id = $2)",
+            &[&loan_id, &book_id],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Error checking loan before update: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .get(0);
+
+    if !loan_exists {
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    // Check for overlap with every other loan for this book, excluding this record.
+    let overlap: bool = db
+        .query_one(
+            r#"
+            SELECT EXISTS (
+                SELECT 1
+                FROM loan_history
+                WHERE book_id = $1
+                  AND id <> $4
+                  AND daterange(
+                      loan_date,
+                      COALESCE(returned_at + 1, 'infinity'::date),
+                      '[)'
+                  ) &&
+                  daterange(
+                      $2::date,
+                      COALESCE($3::date + 1, 'infinity'::date),
+                      '[)'
+                  )
+            )
+            "#,
+            &[&book_id, &input.loan_date, &input.returned_at, &loan_id],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Loan overlap check failed during update: {:#?}", e);
+            if let Some(db_error) = e.as_db_error() {
+                eprintln!("SQLSTATE: {:?}", db_error.code());
+                eprintln!("Message: {}", db_error.message());
+                eprintln!("Detail: {:?}", db_error.detail());
+                eprintln!("Hint: {:?}", db_error.hint());
+            }
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .get(0);
+
+    if overlap {
+        return Err(StatusCode::CONFLICT);
+    }
+
+    let row = db
+        .query_opt(
+            r#"
+            UPDATE loan_history
+            SET borrower_name = $3,
+                loan_date = $4,
+                returned_at = $5
+            WHERE id = $1 AND book_id = $2
+            RETURNING id, book_id, borrower_name, loan_date, returned_at
+            "#,
+            &[
+                &loan_id,
+                &book_id,
+                &borrower,
+                &input.loan_date,
+                &input.returned_at,
+            ],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Error updating loan: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+
+    Ok(axum::Json(LoanRecord {
+        id: row.get("id"),
+        book_id: row.get("book_id"),
+        borrower_name: row.get("borrower_name"),
+        loan_date: row.get("loan_date"),
+        returned_at: row.get("returned_at"),
+    }))
+}
+
+// Delete a loan only when it belongs to the book in the URL.
+async fn delete_book_loan(
+    axum::extract::State(db): axum::extract::State<Db>,
+    axum::extract::Path((book_id, loan_id)): axum::extract::Path<(i64, i64)>,
+) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+    let deleted = db
+        .execute(
+            "DELETE FROM loan_history WHERE id = $1 AND book_id = $2",
+            &[&loan_id, &book_id],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Error deleting loan: {}", e);
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    if deleted == 0 {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    }
+
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 
@@ -774,6 +918,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/api/books", get(list_books).post(create_book))
         .route("/api/books/{id}", put(update_book).delete(delete_book))
         .route("/api/books/{id}/loans",get(get_book_loans).post(create_book_loan))
+        .route("/api/books/{book_id}/loans/{loan_id}", put(update_book_loan).delete(delete_book_loan))
         .route("/api/books/{id}/cover", post(upload_cover))
         .nest_service("/covers", ServeDir::new("covers"))
         .with_state(db);

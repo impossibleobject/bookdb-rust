@@ -179,7 +179,7 @@
             font-size: 12px;
             display: flex;
             flex-direction: row;
-            align-items: center;
+            align-items: flex-start;
             gap: 12px;
             min-height: 95vh;
         }
@@ -405,6 +405,159 @@
             resize: vertical;
             background: #f3f4f6;
         }
+
+        /* Dynamic loan history */
+        #loan-history-tab h3 {
+            margin: 8px 0;
+        }
+
+        .loan-history-heading,
+        .loan-entry-heading,
+        .loan-entry-actions {
+            justify-content: flex-end;
+            margin-top: 5px;
+        }
+
+        .loan-count {
+            color: #666;
+            font-size: 12px;
+        }
+
+        .loan-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+        }
+
+        .loan-entry {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 7px 10px;
+            border: 1px solid #d7dce2;
+            border-radius: 7px;
+            background: #fff;
+        }
+
+        .loan-entry-heading strong {
+            font-size: 14px;
+            overflow-wrap: anywhere;
+        }
+
+        .loan-entry-status {
+            flex-shrink: 0;
+            padding: 4px 8px;
+            border-radius: 12px;
+            background: #e8eef5;
+            color: #34495e;
+            font-size: 11px;
+        }
+
+        .loan-entry-details {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 16px;
+            flex: 1;
+            font-size: 12px;
+        }
+
+        .loan-entry-actions {
+            display: flex;
+            gap: 5px;
+            flex-shrink: 0;
+            margin-top: 0;
+        }
+
+        .loan-entry-actions button,
+        .loan-editor-actions button {
+            padding: 7px 12px;
+            font-size: 12px;
+        }
+
+        .loan-edit-button {
+            background: #536779;
+        }
+
+        .loan-delete-button {
+            background: #c0392b;
+        }
+
+        .loan-empty {
+            margin: 4px 0;
+            padding: 14px;
+            border: 1px dashed #c8cdd3;
+            border-radius: 6px;
+            color: #666;
+            text-align: center;
+        }
+
+        .loan-status {
+            min-height: 0;
+            color: #555;
+            font-size: 12px;
+        }
+
+        .loan-status:empty {
+            display: none;
+        }
+
+        .loan-status.error {
+            color: #a93226;
+        }
+
+        .loan-status.success {
+            color: #216e39;
+        }
+
+        .loan-add-form,
+        .loan-editor {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            width: 100%;
+        }
+
+        .loan-date-fields {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .loan-date-fields > div,
+        .loan-editor-field {
+            min-width: 0;
+        }
+
+        .loan-editor {
+            margin-top: 10px;
+        }
+
+        .loan-editor label {
+            display: block;
+            margin: 3px 0;
+            font-size: 11px;
+            font-weight: bold;
+        }
+
+        .loan-editor-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .loan-cancel-button {
+            background: #777;
+        }
+
+        @media (max-width: 700px) {
+            .loan-date-fields {
+                grid-template-columns: 1fr;
+            }
+        }
+
     </style>
 </head>
 
@@ -622,59 +775,37 @@
 
                     <!-- TAB 2: Loan history -->
                     <div id="loan-history-tab" class="tab-content">
+                        <div class="loan-history-heading">
+                            <h3>Loan history</h3>
+                            <span id="loan-count" class="loan-count">0 entries</span>
+                        </div>
 
-                        <h3>Most Recent Loan</h3>
-
-                        <label>Borrower</label>
-                        <input id="current_borrower"
-                            name="current_borrower"
-                            type="text"
-                            readonly>
-
-                        <label>Loan Date</label>
-                        <input id="current_loan_date"
-                            name="current_loan_date"
-                            type="date"
-                            readonly>
-
-                        <label>Returned At</label>
-                        <input id="current_returned_at"
-                            name="current_returned_at"
-                            type="date"
-                            readonly>
+                        <div id="loan-status" class="loan-status" role="status" aria-live="polite"></div>
+                        <div id="loan-list" class="loan-list" aria-live="polite">
+                            <p class="loan-empty">Open a saved book to view its loan history.</p>
+                        </div>
 
                         <hr>
 
-                        <h3>Previous Loan History</h3>
+                        <h3>Add a loan</h3>
+                        <div class="loan-add-form">
+                            <label for="borrower_name">Borrower name</label>
+                            <input id="borrower_name" name="borrower_name" type="text" autocomplete="off">
 
-                        <textarea id="previous_loans"
-                                name="previous_loans"
-                                rows="8"
-                                readonly></textarea>
+                            <div class="loan-date-fields">
+                                <div>
+                                    <label for="loan_date">Loan date</label>
+                                    <input id="loan_date" name="loan_date" type="date">
+                                </div>
+                                <div>
+                                    <label for="returned_at">Return date</label>
+                                    <input id="returned_at" name="returned_at" type="date">
+                                </div>
+                            </div>
 
-                        <hr>
-
-                        <h3>Add New Loan</h3>
-
-                        <label>Borrower Name</label>
-                        <input id="borrower_name"
-                            name="borrower_name"
-                            type="text">
-
-                        <label>Loan Date</label>
-                        <input id="loan_date"
-                            name="loan_date"
-                            type="date">
-
-                        <label>Returned At</label>
-                        <input id="returned_at"
-                            name="returned_at"
-                            type="date">
-
-                        <div class="form-buttons">
-                            <button type="button" onclick="saveLoanHistory()">
-                                Save Loan Record
-                            </button>
+                            <div class="form-buttons">
+                                <button type="button" onclick="saveLoanHistory()">Add loan record</button>
+                            </div>
                         </div>
                     </div>
                 </form>
@@ -974,22 +1105,24 @@
                 loadBooks();
             });
 
-        //resets loan fields when opening a book
+        // Reset loan controls and list when opening another book.
         function resetLoanFields() {
-            document.getElementById("current_borrower").value = "";
-            document.getElementById("current_loan_date").value = "";
-            document.getElementById("current_returned_at").value = "";
-            document.getElementById("previous_loans").value = "";
-
             document.getElementById("borrower_name").value = "";
             document.getElementById("loan_date").value = "";
             document.getElementById("returned_at").value = "";
+            document.getElementById("loan-list").replaceChildren();
+            document.getElementById("loan-count").textContent = "0 entries";
+            setLoanStatus("");
 
-            // Always start in the Book Details tab
-            const firstTab = document.querySelector(
-                ".tab-button"
-            );
+            const empty = document.createElement("p");
+            empty.className = "loan-empty";
+            empty.textContent = editingId
+                ? "Loading loan history..."
+                : "Save the book before adding loan records.";
+            document.getElementById("loan-list").appendChild(empty);
 
+            // Always start in the Book Details tab.
+            const firstTab = document.querySelector(".tab-button");
             showBookTab("book-details-tab", firstTab);
         }
 
@@ -1038,7 +1171,6 @@
 
         // Navigate to another book in the current search results
         function navigateBook(direction) {
-
             const newIndex = currentBookIndex + direction;
 
             // Check boundaries
@@ -1046,13 +1178,24 @@
                 return;
             }
 
-            // Update current position
-            currentBookIndex = newIndex;
+            // Remember which tab is currently open
+            const activeTabId =
+                document.querySelector(".tab-content.active")?.id
+                || "book-details-tab";
 
-            // Open the selected book
+            // Update current position and open the selected book
+            currentBookIndex = newIndex;
             editBook(currentBooks[currentBookIndex]);
 
+            // Restore the previously active tab
+            if (activeTabId === "loan-history-tab") {
+                const loanTabButton = document.querySelector(
+                    '.tab-button[onclick*="loan-history-tab"]'
+                );
+                showBookTab("loan-history-tab", loanTabButton);
+            }
         }
+
 
 
 
@@ -1264,136 +1407,298 @@
                 
                 
         function formatLoanDate(date) {
-            if (!date) return "";
-
+            if (!date) return "Not returned";
             const [year, month, day] = date.substring(0, 10).split("-");
             return `${day}.${month}.${year}`;
         }
 
+        function setLoanStatus(message, kind = "") {
+            const status = document.getElementById("loan-status");
+            status.textContent = message;
+            status.className = "loan-status" + (kind ? ` ${kind}` : "");
+        }
 
-        // Load loans for the currently selected book
-        async function loadLoanHistory() {
-            if (!editingId) return;
+        function makeLoanButton(label, className, onClick) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = label;
+            button.className = className;
+            button.addEventListener("click", onClick);
+            return button;
+        }
 
-            try {
-                const response = await fetch(
-                    `/api/books/${editingId}/loans`
+        function renderLoanHistory(loans) {
+            const list = document.getElementById("loan-list");
+            const count = document.getElementById("loan-count");
+            list.replaceChildren();
+            count.textContent = `${loans.length} ${loans.length === 1 ? "entry" : "entries"}`;
+
+            if (loans.length === 0) {
+                const empty = document.createElement("p");
+                empty.className = "loan-empty";
+                empty.textContent = "No loan history available.";
+                list.appendChild(empty);
+                return;
+            }
+
+            loans.forEach(loan => {
+                const card = document.createElement("article");
+                card.className = "loan-entry";
+
+                const heading = document.createElement("div");
+                heading.className = "loan-entry-heading";
+
+                const borrower = document.createElement("strong");
+                borrower.textContent = loan.borrower_name || "Unknown borrower";
+
+                const status = document.createElement("span");
+                status.className = "loan-entry-status";
+                status.textContent = loan.returned_at ? "Return recorded" : "Currently on loan";
+                heading.append(borrower, status);
+
+                const details = document.createElement("div");
+                details.className = "loan-entry-details";
+                const loanDate = document.createElement("span");
+                loanDate.textContent = `Loan date: ${formatLoanDate(loan.loan_date)}`;
+                const returnedAt = document.createElement("span");
+                returnedAt.textContent = `Returned: ${formatLoanDate(loan.returned_at)}`;
+                details.append(loanDate, returnedAt);
+
+                const actions = document.createElement("div");
+                actions.className = "loan-entry-actions";
+                actions.append(
+                    makeLoanButton("Edit", "loan-edit-button", () => showLoanEditor(loan, card)),
+                    makeLoanButton("Delete", "loan-delete-button", () => deleteLoan(loan))
                 );
 
-                if (!response.ok) {
-                    throw new Error("Could not load loan history.");
+                card.append(heading, details, actions);
+                list.appendChild(card);
+            });
+        }
+
+        function showLoanEditor(loan, card) {
+            card.replaceChildren();
+            // Use a DIV rather than a nested FORM: the book editor is already a form.
+            const editor = document.createElement("div");
+            editor.className = "loan-editor";
+
+            const borrowerLabel = document.createElement("label");
+            borrowerLabel.textContent = "Borrower name";
+            const borrowerInput = document.createElement("input");
+            borrowerInput.type = "text";
+            borrowerInput.required = true;
+            borrowerInput.value = loan.borrower_name || "";
+            borrowerLabel.htmlFor = `loan-borrower-${loan.id}`;
+            borrowerInput.id = borrowerLabel.htmlFor;
+
+            const dates = document.createElement("div");
+            dates.className = "loan-date-fields";
+
+            const loanDateWrap = document.createElement("div");
+            const loanDateLabel = document.createElement("label");
+            loanDateLabel.textContent = "Loan date";
+            const loanDateInput = document.createElement("input");
+            loanDateInput.type = "date";
+            loanDateInput.required = true;
+            loanDateInput.value = loan.loan_date || "";
+            loanDateLabel.htmlFor = `loan-date-${loan.id}`;
+            loanDateInput.id = loanDateLabel.htmlFor;
+            loanDateWrap.append(loanDateLabel, loanDateInput);
+
+            const returnedWrap = document.createElement("div");
+            const returnedLabel = document.createElement("label");
+            returnedLabel.textContent = "Return date";
+            const returnedInput = document.createElement("input");
+            returnedInput.type = "date";
+            returnedInput.value = loan.returned_at || "";
+            returnedLabel.htmlFor = `loan-returned-${loan.id}`;
+            returnedInput.id = returnedLabel.htmlFor;
+            returnedWrap.append(returnedLabel, returnedInput);
+            dates.append(loanDateWrap, returnedWrap);
+
+            const actions = document.createElement("div");
+            actions.className = "loan-editor-actions";
+            const cancel = makeLoanButton("Cancel", "loan-cancel-button", () => loadLoanHistory());
+            const save = makeLoanButton("Save changes", "", async () => {
+                const borrowerName = borrowerInput.value.trim();
+                const loanDate = loanDateInput.value;
+                const returnedAt = returnedInput.value || null;
+
+                if (!borrowerName || !loanDate) {
+                    setLoanStatus("Please enter a borrower and loan date.", "error");
+                    return;
                 }
-
-                const loans = await response.json();
-
-                if (loans.length === 0) {
-                    document.getElementById("current_borrower").value = "";
-                    document.getElementById("current_loan_date").value = "";
-                    document.getElementById("current_returned_at").value = "";
-                    document.getElementById("previous_loans").value =
-                        "No loan history available.";
+                if (returnedAt && returnedAt <= loanDate) {
+                    setLoanStatus("The return date must be after the loan date.", "error");
                     return;
                 }
 
-                const current = loans[0];
+                try {
+                    const bookId = editingId;
+                    const response = await fetch(
+                        `/api/books/${bookId}/loans/${loan.id}`,
+                        {
+                            method: "PUT",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                borrower_name: borrowerName,
+                                loan_date: loanDate,
+                                returned_at: returnedAt
+                            })
+                        }
+                    );
 
-                // Most recent loan
-                document.getElementById("current_borrower").value =
-                    current?.borrower_name || "";
+                    if (response.status === 409) {
+                        setLoanStatus("These dates overlap with another loan for this book.", "error");
+                        return;
+                    }
+                    if (response.status === 400) {
+                        setLoanStatus("The loan details or dates are invalid.", "error");
+                        return;
+                    }
+                    if (response.status === 404) {
+                        setLoanStatus("This loan record no longer exists. The list has been refreshed.", "error");
+                        await loadLoanHistory();
+                        return;
+                    }
+                    if (!response.ok) {
+                        throw new Error(`Could not update loan (HTTP ${response.status}).`);
+                    }
 
-                document.getElementById("current_loan_date").value =
-                    current?.loan_date || "";
+                    if (editingId !== bookId) return;
+                    setLoanStatus("Loan record updated.", "success");
+                    await loadLoanHistory();
+                } catch (error) {
+                    setLoanStatus(error.message, "error");
+                }
+            });
+            actions.append(cancel, save);
 
-                document.getElementById("current_returned_at").value =
-                    current?.returned_at || "";
+            editor.append(borrowerLabel, borrowerInput, dates, actions);
+            card.appendChild(editor);
+            borrowerInput.focus();
+        }
 
-                // All older loans
-                const previous = loans.slice(1);
+        // Load and display every loan for the selected book, newest first.
+        async function loadLoanHistory() {
+            const bookId = editingId;
+            const list = document.getElementById("loan-list");
+            if (!bookId) {
+                list.replaceChildren();
+                const empty = document.createElement("p");
+                empty.className = "loan-empty";
+                empty.textContent = "Save the book before adding loan records.";
+                list.appendChild(empty);
+                document.getElementById("loan-count").textContent = "0 entries";
+                return;
+            }
 
-                document.getElementById("previous_loans").value =
-                    previous.map(loan =>
-                        `Borrower: ${loan.borrower_name || ""}\n` +
-                        `Loan date: ${formatLoanDate(loan.loan_date)}\n` +
-                        `Returned: ${formatLoanDate(loan.returned_at) || "Not returned"}`
-                    ).join("\n\n");
-
+            try {
+                const response = await fetch(`/api/books/${bookId}/loans`);
+                if (!response.ok) {
+                    throw new Error(`Could not load loan history (HTTP ${response.status}).`);
+                }
+                const loans = await response.json();
+                // Ignore a stale response if the user has navigated to another book.
+                if (editingId !== bookId) return;
+                renderLoanHistory(loans);
             } catch (error) {
-                alert(error.message);
+                if (editingId === bookId) {
+                    setLoanStatus(error.message, "error");
+                }
             }
         }
 
-
-        // Save a new loan record
+        // Save a new loan record.
         async function saveLoanHistory() {
             if (!editingId) {
-                alert("Save the book before adding a loan.");
+                setLoanStatus("Save the book before adding a loan.", "error");
                 return;
             }
 
-            const borrower =
-                document.getElementById("borrower_name").value.trim();
-
-            const loanDate =
-                document.getElementById("loan_date").value;
-
-            const returnedAt =
-                document.getElementById("returned_at").value || null;
+            const borrower = document.getElementById("borrower_name").value.trim();
+            const loanDate = document.getElementById("loan_date").value;
+            const returnedAt = document.getElementById("returned_at").value || null;
 
             if (!borrower || !loanDate) {
-                alert("Please enter a borrower and loan date.");
+                setLoanStatus("Please enter a borrower and loan date.", "error");
                 return;
             }
-
             if (returnedAt && returnedAt <= loanDate) {
-                alert("The return date must be after the loan date.");
+                setLoanStatus("The return date must be after the loan date.", "error");
                 return;
             }
 
+            const bookId = editingId;
             try {
-                const response = await fetch(
-                    `/api/books/${editingId}/loans`,
-                    {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            borrower_name: borrower,
-                            loan_date: loanDate,
-                            returned_at: returnedAt
-                        })
-                    }
-                );
+                const response = await fetch(`/api/books/${bookId}/loans`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        borrower_name: borrower,
+                        loan_date: loanDate,
+                        returned_at: returnedAt
+                    })
+                });
 
                 if (response.status === 409) {
-                    alert("This loan overlaps with an existing loan.");
+                    setLoanStatus("These dates overlap with another loan for this book.", "error");
                     return;
                 }
-
+                if (response.status === 400) {
+                    setLoanStatus("The loan details or dates are invalid.", "error");
+                    return;
+                }
+                if (response.status === 404) {
+                    setLoanStatus("The selected book could not be found.", "error");
+                    return;
+                }
                 if (!response.ok) {
-                    throw new Error(
-                        "Could not save loan (HTTP " +
-                        response.status + ")"
-                    );
+                    throw new Error(`Could not save loan (HTTP ${response.status}).`);
                 }
 
-                // Clear new-loan fields
+                if (editingId !== bookId) return;
                 document.getElementById("borrower_name").value = "";
                 document.getElementById("loan_date").value = "";
                 document.getElementById("returned_at").value = "";
-
-                // Refresh current and previous loan history
+                setLoanStatus("Loan record added.", "success");
                 await loadLoanHistory();
-
             } catch (error) {
-                alert(error.message);
+                setLoanStatus(error.message, "error");
             }
         }
 
-        
-        
+        // Delete one loan record after confirmation.
+        async function deleteLoan(loan) {
+            if (!editingId) return;
+            const confirmed = confirm(
+                `Delete the loan record for ${loan.borrower_name || "this borrower"}?`
+            );
+            if (!confirmed) return;
 
+            const bookId = editingId;
+            try {
+                const response = await fetch(
+                    `/api/books/${bookId}/loans/${loan.id}`,
+                    { method: "DELETE" }
+                );
 
+                if (response.status === 404) {
+                    setLoanStatus("This loan record was already deleted.", "error");
+                    await loadLoanHistory();
+                    return;
+                }
+                if (!response.ok) {
+                    throw new Error(`Could not delete loan (HTTP ${response.status}).`);
+                }
+
+                if (editingId !== bookId) return;
+                setLoanStatus("Loan record deleted.", "success");
+                await loadLoanHistory();
+            } catch (error) {
+                setLoanStatus(error.message, "error");
+            }
+        }
 
 
         // Initial load
