@@ -846,34 +846,114 @@ async fn delete_book_loan(
 
 
 
-// execute sql query in browser
+// Execute a user-supplied, read-only SELECT query from the browser.
+// This uses a separate database login (POSTGRES_READONLY_URL), not the
+// application account used by the normal create/update/delete endpoints.
 async fn execute_query(
-    State(db): State<Db>,
     Json(request): Json<SqlRequest>,
-) -> Result<Json<Value>, axum::http::StatusCode> {
-    let sql = request.sql.trim();
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let make_error = |status: StatusCode, message: &str| {
+        (status, Json(serde_json::json!({ "error": message })))
+    };
+
+    // Permit one optional trailing semicolon. The query is embedded as a
+    // subquery below, which also prevents multiple SQL statements.
+    let sql = request.sql.trim().trim_end_matches(';').trim();
 
     if sql.is_empty() {
-        return Err(axum::http::StatusCode::BAD_REQUEST);
+        return Err(make_error(StatusCode::BAD_REQUEST, "Enter a SQL query."));
     }
 
-    // Execute query and aggregate results into JSON
-    let result = db
-        .query_one(
-            &format!(
-                "SELECT COALESCE(json_agg(q), '[]'::json) \
-                 FROM ({}) AS q",
-                sql
-            ),
-            &[],
+    // Only SELECT and WITH queries are accepted. PostgreSQL's read-only
+    // transaction below is the actual write protection (including CTEs).
+    let first_keyword: String = sql
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+
+    if !first_keyword.eq_ignore_ascii_case("SELECT")
+        && !first_keyword.eq_ignore_ascii_case("WITH")
+    {
+        return Err(make_error(
+            StatusCode::BAD_REQUEST,
+            "Only SELECT or WITH queries are allowed.",
+        ));
+    }
+
+    let read_only_url = env::var("POSTGRES_READONLY_URL").map_err(|_| {
+        make_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SQL search is not configured. Set POSTGRES_READONLY_URL.",
         )
+    })?;
+
+    // Open a connection using the dedicated reader account.
+    let (mut client, connection) = tokio_postgres::connect(&read_only_url, NoTls)
         .await
         .map_err(|e| {
-            eprintln!("SQL error: {}", e);
-            axum::http::StatusCode::BAD_REQUEST
+            eprintln!("Read-only SQL connection failed: {}", e);
+            make_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Could not connect to the read-only database account.",
+            )
         })?;
 
-    let json: Value = result.get(0);
+    tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            eprintln!("Read-only SQL connection error: {}", e);
+        }
+    });
+
+    // Start an explicit read-only transaction before running user SQL.
+    let transaction = client
+        .build_transaction()
+        .read_only(true)
+        .start()
+        .await
+        .map_err(|e| {
+            eprintln!("Could not start read-only SQL transaction: {}", e);
+            make_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not start the read-only SQL transaction.",
+            )
+        })?;
+
+    transaction
+        .batch_execute("SET LOCAL statement_timeout = '5s'")
+        .await
+        .map_err(|e| {
+            eprintln!("Could not configure read-only SQL transaction: {}", e);
+            make_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not configure the read-only SQL transaction.",
+            )
+        })?;
+
+    // Return at most 500 rows as a JSON array. The extra newline keeps a
+    // trailing SQL line comment from swallowing the closing parenthesis.
+    let wrapped_sql = format!(
+        "SELECT COALESCE(json_agg(q), '[]'::json) \
+         FROM (SELECT * FROM ({}\n) AS user_query LIMIT 500) AS q",
+        sql
+    );
+
+    let row = transaction.query_one(&wrapped_sql, &[]).await.map_err(|e| {
+        eprintln!("Read-only SQL query failed: {}", e);
+        make_error(
+            StatusCode::BAD_REQUEST,
+            "SQL query failed. Check the syntax and the tables available to the reader account.",
+        )
+    })?;
+
+    let json: Value = row.get(0);
+
+    transaction.commit().await.map_err(|e| {
+        eprintln!("Read-only SQL transaction commit failed: {}", e);
+        make_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not finish the SQL transaction.",
+        )
+    })?;
 
     Ok(Json(json))
 }
@@ -920,6 +1000,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/api/books/{id}/loans",get(get_book_loans).post(create_book_loan))
         .route("/api/books/{book_id}/loans/{loan_id}", put(update_book_loan).delete(delete_book_loan))
         .route("/api/books/{id}/cover", post(upload_cover))
+        .route("/api/query", post(execute_query))
         .nest_service("/covers", ServeDir::new("covers"))
         .with_state(db);
 

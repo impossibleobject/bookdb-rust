@@ -558,6 +558,21 @@
             }
         }
 
+
+        .sql-results-json {
+            margin: 0;
+            padding: 14px;
+            max-height: 70vh;
+            overflow: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            background: #fff;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-family: Consolas, Monaco, monospace;
+            font-size: 12px;
+        }
+
     </style>
 </head>
 
@@ -575,7 +590,8 @@
         <div class="toolbar">
 
             <input id="search" class="search"
-                placeholder="Search books...">
+                placeholder="Search books... (SQL: sql: SELECT * FROM books)"
+                title="Normal text searches books. Prefix a read-only SQL query with sql: and press Enter.">
 
             <!-- Search field selection -->
             <div class="search-field-picker" id="search-field-picker">
@@ -899,8 +915,8 @@
 
                     updateSearchFieldsButton();
 
-                    // Immediately perform a new search
-                    loadBooks();
+                    // Re-run normal search only; SQL is executed with Enter.
+                    if (!isSqlMode()) loadBooks();
                 });
             });
 
@@ -949,7 +965,124 @@
         }
 
 
-        // Load books from PostgreSQL
+        // A query beginning with "sql:" is executed only when Enter is pressed.
+        function isSqlMode() {
+            return document.getElementById("search").value
+                .trimStart()
+                .toLowerCase()
+                .startsWith("sql:");
+        }
+
+        // The SQL renderer treats a result as books only when every Book field
+        // is present. This prevents partial projections (for example title, author)
+        // from being passed to editBook(), which expects a complete Book object.
+        const fullBookFields = [
+            "id", "bookpedia_id", "bookpedia_cover_id", "title", "author",
+            "publishing_house", "series", "edition", "format", "release_date",
+            "publisher", "genre", "pages", "isbn", "topics", "comments",
+            "summary", "extra_fields"
+        ];
+
+        function isFullBookList(data) {
+            return Array.isArray(data) && data.length > 0 &&
+                data.every(book => book && typeof book === "object" &&
+                    fullBookFields.every(field =>
+                        Object.prototype.hasOwnProperty.call(book, field)
+                    )
+                );
+        }
+
+        // Shared renderer for normal search results and complete SQL book results.
+        function renderBookList(books, statusMessage) {
+            const container = document.getElementById("books");
+            const status = document.getElementById("status");
+
+            container.replaceChildren();
+            currentBooks = books;
+            currentBookIndex = -1;
+            status.textContent = statusMessage;
+
+            const coverCacheKey = Date.now();
+
+            books.forEach((book, index) => {
+                // One horizontal row per book, just like normal search.
+                const row = document.createElement("div");
+                row.className = "book-row";
+                row.style.cursor = "pointer";
+                row.addEventListener("click", () => {
+                    currentBookIndex = index;
+                    editBook(book);
+                });
+
+                const cover = document.createElement("img");
+                cover.className = "book-cover";
+                cover.src = `/covers/${book.id}.jpg?v=${coverCacheKey}`;
+                cover.alt = book.title || "Book cover";
+                cover.onerror = () => {
+                    cover.removeAttribute("src");
+                    cover.alt = "No cover available";
+                };
+
+                const info = document.createElement("div");
+                info.className = "book-info";
+
+                const title = document.createElement("div");
+                title.className = "book-title";
+                title.textContent = book.title || "Untitled";
+
+                const authors = document.createElement("div");
+                authors.className = "book-authors";
+                authors.textContent = book.author || "Unknown author";
+
+                const metadata = document.createElement("div");
+                metadata.className = "book-metadata";
+
+                const date = document.createElement("div");
+                date.className = "book-date";
+                if (book.release_date) {
+                    const parts = String(book.release_date).substring(0, 10).split("-");
+                    date.textContent = parts.length === 3
+                        ? `${parts[2]}.${parts[1]}.${parts[0]}`
+                        : String(book.release_date);
+                }
+
+                const isbn = document.createElement("div");
+                isbn.className = "book-isbn";
+                isbn.textContent = book.isbn || "";
+
+                metadata.append(date, isbn);
+                info.append(title, authors, metadata);
+                row.append(cover, info);
+                container.appendChild(row);
+            });
+        }
+
+        // Complete books use the regular Bookpedia list; other SQL results stay JSON.
+        function renderSqlResults(data) {
+            const container = document.getElementById("books");
+            const status = document.getElementById("status");
+
+            if (isFullBookList(data)) {
+                renderBookList(data, `SQL query returned ${data.length} book(s).`);
+                return;
+            }
+
+            container.replaceChildren();
+            currentBooks = [];
+            currentBookIndex = -1;
+
+            const output = document.createElement("pre");
+            output.className = "sql-results-json";
+            output.textContent = JSON.stringify(data, null, 2);
+            container.appendChild(output);
+
+            const rowCount = Array.isArray(data) ? data.length : 1;
+            status.textContent = rowCount === 0
+                ? "SQL query returned no rows."
+                : `SQL query returned ${rowCount} row(s); displaying JSON.`;
+        }
+
+        // Load books from PostgreSQL, or run SQL mode when the search starts with sql:.
         async function loadBooks() {
 
             const query =
@@ -960,6 +1093,46 @@
 
             const status =
                 document.getElementById("status");
+
+            // SQL mode is explicit: type "sql: SELECT ..." and press Enter.
+            if (query.trimStart().toLowerCase().startsWith("sql:")) {
+                const sql = query.trimStart().slice(4).trim();
+                const container = document.getElementById("books");
+
+                if (!sql) {
+                    container.replaceChildren();
+                    currentBooks = [];
+                    currentBookIndex = -1;
+                    status.textContent = "SQL mode: enter a SELECT query after sql:.";
+                    return;
+                }
+
+                status.textContent = "Executing read-only SQL...";
+
+                try {
+                    const response = await fetch("/api/query", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ sql })
+                    });
+
+                    const result = await response.json().catch(() => null);
+                    if (!response.ok) {
+                        throw new Error(
+                            result?.error || `SQL query failed (${response.status}).`
+                        );
+                    }
+
+                    renderSqlResults(result);
+                } catch (error) {
+                    container.replaceChildren();
+                    currentBooks = [];
+                    currentBookIndex = -1;
+                    status.textContent = error.message;
+                }
+
+                return;
+            }
 
             status.textContent = "Loading...";
 
@@ -988,87 +1161,7 @@
                 }
 
                 const books = await response.json();
-                currentBooks = books;
-
-                const container =
-                    document.getElementById("books");
-
-                container.replaceChildren();
-
-                status.textContent =
-                    books.length + " books found";
-
-                books.forEach((book, index) => {
-
-                    // One horizontal row per book
-                    const row = document.createElement("div");
-                    row.className = "book-row";
-
-                    // Make the entire row clickable to trigger editBook
-                    row.style.cursor = "pointer";
-                    row.addEventListener("click", () => {
-                        currentBookIndex = index;
-                        editBook(book);
-                    });
-                    // Cover image
-                    const cover = document.createElement("img");
-                    cover.className = "book-cover";
-                    cover.src = `/covers/${book.id}.jpg?v=${Date.now()}`;
-                    cover.alt = book.title || "Book cover";
-
-                    cover.onerror = () => {
-                        cover.removeAttribute("src");
-                        cover.alt = "No cover available";
-                    };
-
-
-
-                    // Text information
-                    const info = document.createElement("div");
-                    info.className = "book-info";
-
-                    // First line: title
-                    const title = document.createElement("div");
-                    title.className = "book-title";
-                    title.textContent = book.title || "Untitled";
-
-                    // Second line: author list
-                    const authors = document.createElement("div");
-                    authors.className = "book-authors";
-                    authors.textContent = book.author || "Unknown author";
-
-                    // Third line: date (left) and ISBN (right)
-                    const metadata = document.createElement("div");
-                    metadata.className = "book-metadata";
-
-                    // Format YYYY-MM-DD as DD.MM.YYYY
-                    const date = document.createElement("div");
-                    date.className = "book-date";
-
-                    if (book.release_date) {
-                        const parts = book.release_date.substring(0, 10).split("-");
-                        date.textContent = `${parts[2]}.${parts[1]}.${parts[0]}`;
-                    } else {
-                        date.textContent = "";
-                    }
-
-                    // ISBN, preserving its original format
-                    const isbn = document.createElement("div");
-                    isbn.className = "book-isbn";
-                    isbn.textContent = book.isbn || "";
-
-                    // Assemble metadata
-                    metadata.append(date, isbn);
-
-                    // Assemble text information
-                    info.append(title, authors, metadata);
-
-                    // Assemble row
-                    info.append(title, authors, metadata);
-                    row.append(cover, info);
-
-                    container.appendChild(row);
-                });
+                renderBookList(books, `${books.length} books found`);
 
             } catch (error) {
                 status.textContent = error.message;
@@ -1076,25 +1169,38 @@
         }
 
 
-        // Search while typing
-        document.getElementById("search")
-            .addEventListener("input", () => {
+        // Normal text searches run while typing. SQL runs only on Enter.
+        const searchInput = document.getElementById("search");
 
+        searchInput.addEventListener("input", () => {
+            clearTimeout(searchTimer);
+
+            if (isSqlMode()) {
+                document.getElementById("status").textContent =
+                    "SQL mode: press Enter to execute the read-only query.";
+                return;
+            }
+
+            searchTimer = setTimeout(loadBooks, 250);
+        });
+
+        searchInput.addEventListener("keydown", event => {
+            if (event.key === "Enter" && isSqlMode()) {
+                event.preventDefault();
                 clearTimeout(searchTimer);
+                loadBooks();
+            }
+        });
 
-                searchTimer = setTimeout(loadBooks, 250);
-            });
-        // Change sorting attribute
+        // Sorting controls affect normal book search only.
         document.getElementById("sortBy")
             .addEventListener("change", () => {
-                loadBooks();
+                if (!isSqlMode()) loadBooks();
             });
-
 
         // Toggle ascending / descending
         document.getElementById("sortOrderButton")
             .addEventListener("click", () => {
-
                 sortOrder = sortOrder === "asc" ? "desc" : "asc";
 
                 document.getElementById("sortOrderButton").textContent =
@@ -1102,7 +1208,7 @@
                         ? "↑ Ascending"
                         : "↓ Descending";
 
-                loadBooks();
+                if (!isSqlMode()) loadBooks();
             });
 
         // Reset loan controls and list when opening another book.
