@@ -63,6 +63,32 @@
             flex: 1;
         }
 
+        /* Toggle between the normal list and cover-only grid for text searches. */
+        .view-mode-toggle {
+            display: flex;
+            flex: 0 0 auto;
+            gap: 3px;
+            padding: 3px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            background: #e8eaed;
+        }
+
+        .view-mode-toggle[hidden] {
+            display: none;
+        }
+
+        .view-mode-toggle button {
+            padding: 7px 10px;
+            background: transparent;
+            color: #34495e;
+        }
+
+        .view-mode-toggle button.active {
+            background: #34495e;
+            color: white;
+        }
+
         /* Search field dropdown */
         .search-field-picker {
             position: relative;
@@ -359,6 +385,39 @@
         .book-isbn {
             text-align: right;
             overflow-wrap: anywhere;
+        }
+
+        /* In cover mode, keep the same clickable book rows but hide all text. */
+        #books.covers-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+            align-items: start;
+            gap: 16px;
+        }
+
+        #books.covers-grid .book-row {
+            display: block;
+            padding: 0;
+            border: 0;
+            background: transparent;
+        }
+
+        #books.covers-grid .book-row:hover {
+            background: transparent;
+        }
+
+        #books.covers-grid .book-cover {
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 2 / 3;
+            object-fit: contain;
+            border-radius: 4px;
+            box-shadow: 0 2px 6px #0002;
+        }
+
+        #books.covers-grid .book-info {
+            display: none;
         }
 
         .tabs {
@@ -664,6 +723,18 @@
                 ↑ Ascending
             </button>
 
+            <div id="view-mode-toggle" class="view-mode-toggle"
+                 role="group" aria-label="Search results view">
+                <button type="button" id="list-view-button"
+                        class="active" aria-pressed="true" title="Show list view">
+                    List
+                </button>
+                <button type="button" id="covers-view-button"
+                        aria-pressed="false" title="Show covers only">
+                    Covers
+                </button>
+            </div>
+
             <button onclick="openNewBook()">
                 + Add Book
             </button>
@@ -847,6 +918,7 @@
         let sortOrder = "asc";
         let editingId = null;
         let searchTimer = null;
+        let bookViewMode = "list";
 
         // Current search results, in their displayed order
         let currentBooks = [];
@@ -973,6 +1045,40 @@
                 .startsWith("sql:");
         }
 
+        // SQL output always uses its existing list/JSON presentation. The view
+        // toggle is available only for ordinary text searches.
+        function updateBookViewMode() {
+            const sqlMode = isSqlMode();
+            const toggle = document.getElementById("view-mode-toggle");
+            const listButton = document.getElementById("list-view-button");
+            const coversButton = document.getElementById("covers-view-button");
+            const booksContainer = document.getElementById("books");
+
+            toggle.hidden = sqlMode;
+            listButton.classList.toggle("active", bookViewMode === "list");
+            coversButton.classList.toggle("active", bookViewMode === "covers");
+            listButton.setAttribute("aria-pressed", String(bookViewMode === "list"));
+            coversButton.setAttribute("aria-pressed", String(bookViewMode === "covers"));
+            booksContainer.classList.toggle(
+                "covers-grid",
+                !sqlMode && bookViewMode === "covers"
+            );
+        }
+
+        function setBookViewMode(mode) {
+            if (mode !== "list" && mode !== "covers") return;
+            bookViewMode = mode;
+            updateBookViewMode();
+        }
+
+        document.getElementById("list-view-button")
+            .addEventListener("click", () => setBookViewMode("list"));
+        document.getElementById("covers-view-button")
+            .addEventListener("click", () => setBookViewMode("covers"));
+
+        // Set the initial state (normal searches start in list view).
+        updateBookViewMode();
+
         // The SQL renderer treats a result as books only when every Book field
         // is present. This prevents partial projections (for example title, author)
         // from being passed to editBook(), which expects a complete Book object.
@@ -1001,6 +1107,7 @@
             currentBooks = books;
             currentBookIndex = -1;
             status.textContent = statusMessage;
+            updateBookViewMode();
 
             const coverCacheKey = Date.now();
 
@@ -1070,6 +1177,7 @@
             container.replaceChildren();
             currentBooks = [];
             currentBookIndex = -1;
+            updateBookViewMode();
 
             const output = document.createElement("pre");
             output.className = "sql-results-json";
@@ -1103,6 +1211,7 @@
                     container.replaceChildren();
                     currentBooks = [];
                     currentBookIndex = -1;
+                    updateBookViewMode();
                     status.textContent = "SQL mode: enter a SELECT query after sql:.";
                     return;
                 }
@@ -1128,6 +1237,7 @@
                     container.replaceChildren();
                     currentBooks = [];
                     currentBookIndex = -1;
+                    updateBookViewMode();
                     status.textContent = error.message;
                 }
 
@@ -1174,6 +1284,7 @@
 
         searchInput.addEventListener("input", () => {
             clearTimeout(searchTimer);
+            updateBookViewMode();
 
             if (isSqlMode()) {
                 document.getElementById("status").textContent =
