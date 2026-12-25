@@ -8,8 +8,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use postgres::Client;
 use rusqlite::{Connection, types::Value};
 use std::result::Result as StdResult;
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path, env};
+use dotenvy;
 
 /// converts dates from coredata/sqlite to postgres
 fn coredata_to_postgres_date(value: Option<String>) -> Option<NaiveDate> {
@@ -491,8 +491,18 @@ fn import_loans(src: &Connection, dst: &mut Client) -> Result<()> {
 
 // takes id / bookpedia_cover_id relation from books table and copies and renames corresponding images into covers
 pub fn migrate_covers(dst: &mut postgres::Client) -> anyhow::Result<()> {
-    let src_dir = Path::new("covers_original");
-    let dest_dir = Path::new("covers");
+    dotenvy::dotenv().ok();
+    //get postgres url
+    let dest_path = env::var("COVERS_PATH")
+        .context("COVERS_PATH is missing; create .env")
+        .expect("Release")
+        .to_string();
+    let src_path = env::var("BOOKPD_COVERS_PATH")
+        .context("BOOKPD_COVERS_PATH is missing; create .env")
+        .expect("Release")
+        .to_string();
+    let src_dir = Path::new(&src_path);
+    let dest_dir = Path::new(&dest_path);
 
     if !dest_dir.exists() {
         fs::create_dir_all(dest_dir)?;
