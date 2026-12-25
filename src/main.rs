@@ -312,6 +312,175 @@ async fn list_books(
 
 
 
+// Export all books matching the normal text-search filters (no display limit).
+async fn export_search_books(
+    State(db): State<Db>,
+    Query(params): Query<SearchQuery>,
+) -> Result<Json<Vec<Book>>, StatusCode> {
+
+    let search = format!("%{}%", params.q.unwrap_or_default());
+
+    // Determine which fields should be searched.
+    // Title and author are the defaults.
+    let selected_fields: Vec<&str> = params
+        .search_fields
+        .as_deref()
+        .unwrap_or("title,author")
+        .split(',')
+        .filter_map(|field| match field.trim() {
+            "title" => Some("title"),
+            "author" => Some("author"),
+            "isbn" => Some("isbn"),
+            "summary" => Some("summary"),
+            "publisher" => Some("publisher"),
+            "comments" => Some("comments"),
+            _ => None,
+        })
+        .collect();
+
+    // If no valid fields were supplied, revert to the defaults.
+    let selected_fields = if selected_fields.is_empty() {
+        vec!["title", "author"]
+    } else {
+        selected_fields
+    };
+
+    // Build the WHERE clause.
+    // The column names come exclusively from the whitelist above.
+    let where_clause = selected_fields
+        .iter()
+        .map(|column| format!("COALESCE({}, '') ILIKE $1", column))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+
+    // Whitelist allowed sort columns
+    let sort_column = match params.sort_by.as_deref() {
+        Some("title") => "LOWER(title)",
+        Some("author") => "LOWER(author)",
+        Some("release_date") => "release_date",
+        _ => "LOWER(title)",
+    };
+
+    // Whitelist sort direction
+    let sort_order = match params.order.as_deref() {
+        Some("desc") => "DESC",
+        _ => "ASC",
+    };
+
+    let sql = format!(
+        "
+        SELECT
+            id,
+            bookpedia_id,
+            bookpedia_cover_id,
+            title,
+            author,
+            publishing_house,
+            series,
+            edition,
+            format,
+            release_date,
+            publisher,
+            genre,
+            pages,
+            isbn,
+            topics,
+            comments,
+            summary,
+            extra_fields
+        FROM books
+        WHERE ({})
+        ORDER BY {} {} NULLS LAST, id ASC
+        
+        ",
+        where_clause,
+        sort_column,
+        sort_order
+    );
+
+    let rows = db
+        .query(&sql, &[&search])
+        .await
+        .map_err(|e| {
+            eprintln!("Database error: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    let books = rows
+        .iter()
+        .map(|row| Book {
+            id: row.get("id"),
+            bookpedia_id: row.get("bookpedia_id"),
+            bookpedia_cover_id: row.get("bookpedia_cover_id"),
+            title: row.get("title"),
+            author: row.get("author"),
+            publishing_house: row.get("publishing_house"),
+            series: row.get("series"),
+            edition: row.get("edition"),
+            format: row.get("format"),
+            release_date: row.get("release_date"),
+            publisher: row.get("publisher"),
+            genre: row.get("genre"),
+            pages: row.get("pages"),
+            isbn: row.get("isbn"),
+            topics: row.get("topics"),
+            comments: row.get("comments"),
+            summary: row.get("summary"),
+            extra_fields: row.get("extra_fields"),
+        })
+        .collect();
+
+    Ok(Json(books))
+}
+
+
+
+
+// Export every row in the books table for a complete BibTeX library export.
+async fn export_books(
+    State(db): State<Db>,
+) -> Result<Json<Vec<Book>>, StatusCode> {
+    let rows = db
+        .query(
+            "SELECT id, bookpedia_id, bookpedia_cover_id, title, author, \
+             publishing_house, series, edition, format, release_date, publisher, \
+             genre, pages, isbn, topics, comments, summary, extra_fields \
+             FROM books ORDER BY id ASC",
+            &[],
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Database error while exporting books: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    let books = rows
+        .iter()
+        .map(|row| Book {
+            id: row.get("id"),
+            bookpedia_id: row.get("bookpedia_id"),
+            bookpedia_cover_id: row.get("bookpedia_cover_id"),
+            title: row.get("title"),
+            author: row.get("author"),
+            publishing_house: row.get("publishing_house"),
+            series: row.get("series"),
+            edition: row.get("edition"),
+            format: row.get("format"),
+            release_date: row.get("release_date"),
+            publisher: row.get("publisher"),
+            genre: row.get("genre"),
+            pages: row.get("pages"),
+            isbn: row.get("isbn"),
+            topics: row.get("topics"),
+            comments: row.get("comments"),
+            summary: row.get("summary"),
+            extra_fields: row.get("extra_fields"),
+        })
+        .collect();
+
+    Ok(Json(books))
+}
+
 //add book to db via browser
 async fn create_book(
     State(db): State<Db>,
@@ -995,6 +1164,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Configure routes
     let app = Router::new()
         .route("/", get(index))
+        .route("/api/books/export", get(export_books))
+        .route("/api/books/search-export", get(export_search_books))
         .route("/api/books", get(list_books).post(create_book))
         .route("/api/books/{id}", put(update_book).delete(delete_book))
         .route("/api/books/{id}/loans",get(get_book_loans).post(create_book_loan))

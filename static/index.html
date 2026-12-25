@@ -33,13 +33,28 @@
         .container {
             max-width: 1300px;
             margin: auto;
-            padding: 30px;
+            padding: 12px 30px 30px;
         }
 
         .toolbar {
             display: flex;
-            gap: 15px;
-            margin-bottom: 25px;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 18px;
+        }
+
+        .toolbar-search-row {
+            display: flex;
+            align-items: stretch;
+            gap: 12px;
+            width: 100%;
+        }
+
+        .toolbar-actions-row {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
         }
 
         .toolbar select {
@@ -60,7 +75,8 @@
         }
 
         .search {
-            flex: 1;
+            flex: 1 1 auto;
+            min-width: 0;
         }
 
         /* Toggle between the normal list and cover-only grid for text searches. */
@@ -148,6 +164,32 @@
 
         button:hover {
             background: #46627e;
+        }
+
+        /* Disabled controls (notably controls unavailable in SQL mode) stay grey
+           before and during hover instead of inheriting the normal button colour. */
+        button:disabled,
+        select:disabled,
+        input:disabled {
+            background: #d1d5db;
+            color: #777;
+            cursor: not-allowed;
+            opacity: 1;
+        }
+
+        button:disabled:hover,
+        select:disabled:hover,
+        input:disabled:hover {
+            background: #d1d5db;
+            color: #777;
+        }
+
+        .view-mode-toggle button:disabled,
+        .view-mode-toggle button:disabled:hover,
+        .view-mode-toggle button.active:disabled {
+            background: #d1d5db;
+            color: #777;
+            cursor: not-allowed;
         }
 
         .delete-button {
@@ -644,11 +686,9 @@
 
     <div class="container">
 
-        <h2>My Library</h2>
-
         <div class="toolbar">
-
-            <input id="search" class="search"
+            <div class="toolbar-search-row">
+                <input id="search" class="search"
                 placeholder="Search books... (SQL: sql: SELECT * FROM books)"
                 title="Normal text searches books. Prefix a read-only SQL query with sql: and press Enter.">
 
@@ -712,7 +752,9 @@
 
                 </div>
             </div>
+            </div>
 
+            <div class="toolbar-actions-row">
             <select id="sortBy">
                 <option value="title">Title</option>
                 <option value="release_date">Release Date</option>
@@ -721,6 +763,12 @@
 
             <button id="sortOrderButton" type="button">
                 ↑ Ascending
+            </button>
+
+            <button type="button" id="export-bib-button"
+                    onclick="exportLibraryBib()"
+                    title="Export all books matching the current text search as BibTeX">
+                Export Bib
             </button>
 
             <div id="view-mode-toggle" class="view-mode-toggle"
@@ -738,6 +786,7 @@
             <button onclick="openNewBook()">
                 + Add Book
             </button>
+            </div>
 
         </div>
 
@@ -843,6 +892,10 @@
                             <textarea id="summary"></textarea>
                         </div>
                         <div class="form-buttons">
+                            <button type="button" id="export-current-book-bib-button"
+                                    onclick="exportCurrentBookBib()" hidden>
+                                Export Bib
+                            </button>
                             <button type="submit">Save Book</button>
 
                             <button type="button" class="cancel" onclick="closeModal()">
@@ -917,6 +970,7 @@
     <script>
         let sortOrder = "asc";
         let editingId = null;
+        let editingBook = null;
         let searchTimer = null;
         let bookViewMode = "list";
 
@@ -1045,16 +1099,51 @@
                 .startsWith("sql:");
         }
 
-        // SQL output always uses its existing list/JSON presentation. The view
-        // toggle is available only for ordinary text searches.
+        // SQL output keeps its existing list/JSON presentation. Controls that
+        // only apply to normal text searches stay visible, but are disabled.
         function updateBookViewMode() {
             const sqlMode = isSqlMode();
-            const toggle = document.getElementById("view-mode-toggle");
             const listButton = document.getElementById("list-view-button");
             const coversButton = document.getElementById("covers-view-button");
+            const exportButton = document.getElementById("export-bib-button");
+            const sortBySelect = document.getElementById("sortBy");
+            const sortOrderButton = document.getElementById("sortOrderButton");
             const booksContainer = document.getElementById("books");
 
-            toggle.hidden = sqlMode;
+            searchFieldsButton.disabled = sqlMode;
+            sortBySelect.disabled = sqlMode;
+            sortOrderButton.disabled = sqlMode;
+            exportButton.disabled = sqlMode;
+            listButton.disabled = sqlMode;
+            coversButton.disabled = sqlMode;
+
+            document.querySelectorAll(".search-field-checkbox")
+                .forEach(checkbox => { checkbox.disabled = sqlMode; });
+
+            if (sqlMode) {
+                searchFieldsMenu.hidden = true;
+                searchFieldsButton.setAttribute("aria-expanded", "false");
+            }
+
+            searchFieldsButton.title = sqlMode
+                ? "Search fields are used only for normal text searches."
+                : "Choose which book fields are searched.";
+            sortBySelect.title = sqlMode
+                ? "Sorting controls apply only to normal text searches."
+                : "Sort normal search results.";
+            sortOrderButton.title = sqlMode
+                ? "Sorting controls apply only to normal text searches."
+                : "Change the sort direction.";
+            exportButton.title = sqlMode
+                ? "BibTeX export is available for normal text search results only."
+                : "Export books matching the current text search as BibTeX.";
+            listButton.title = sqlMode
+                ? "List and Covers views apply only to normal text searches."
+                : "Show list view.";
+            coversButton.title = sqlMode
+                ? "List and Covers views apply only to normal text searches."
+                : "Show covers only.";
+
             listButton.classList.toggle("active", bookViewMode === "list");
             coversButton.classList.toggle("active", bookViewMode === "covers");
             listButton.setAttribute("aria-pressed", String(bookViewMode === "list"));
@@ -1346,6 +1435,8 @@
 
         // Open empty form
         function openNewBook() {
+            editingBook = null;
+            document.getElementById("export-current-book-bib-button").hidden = true;
             selectedCoverFile = null;
             coverUpload.value = "";
             modalCover.src = "";
@@ -1421,6 +1512,8 @@
             selectedCoverFile = null;
             coverUpload.value = "";
             editingId = book.id;
+            editingBook = book;
+            document.getElementById("export-current-book-bib-button").hidden = false;
             document.getElementById("delete-book-button").hidden = false;
 
             // Update the large cover image
@@ -1459,6 +1552,183 @@
         }
 
 
+
+        // Escape BibTeX special characters without re-escaping the commands
+        // inserted for characters such as backslash, tilde, and caret.
+        function escapeBibTeX(value) {
+            const replacements = {
+                "\\": "\\textbackslash{}",
+                "{": "\\{",
+                "}": "\\}",
+                "#": "\\#",
+                "$": "\\$",
+                "%": "\\%",
+                "&": "\\&",
+                "_": "\\_",
+                "~": "\\textasciitilde{}",
+                "^": "\\textasciicircum{}"
+            };
+            return String(value).replace(/[\\{}#$%&_~^]/g, character => replacements[character]);
+        }
+
+        function bibFieldValue(value) {
+            if (value === null || value === undefined) return "";
+            if (Array.isArray(value)) {
+                return value.map(bibFieldValue).filter(Boolean).join(", ");
+            }
+            if (typeof value === "object") return JSON.stringify(value);
+            return String(value).trim();
+        }
+
+        function makeBibTeXEntry(book) {
+            // Match the exact field set and order used by the uploaded bookpedia.bib.
+            // The image field comes first and points to the app's covers/{id}.jpg file.
+            const extra = (book.extra_fields && typeof book.extra_fields === "object" &&
+                !Array.isArray(book.extra_fields)) ? book.extra_fields : {};
+            const extraField = (name) => {
+                const key = Object.keys(extra).find(candidate =>
+                    String(candidate).toLowerCase() === name
+                );
+                return key === undefined ? "" : extra[key];
+            };
+            const values = {
+                abstract: book.summary,
+                address: extraField("address"),
+                author: book.author,
+                edition: book.edition,
+                editor: extraField("editor"),
+                isbn: book.isbn,
+                lcc: extraField("lcc"),
+                location: extraField("location"),
+                month: "",
+                annote: book.comments,
+                pages: book.pages,
+                publisher: book.publisher || book.publishing_house,
+                series: book.series,
+                title: book.title || "Untitled",
+                year: "",
+                keywords: [book.topics, book.genre]
+                    .map(bibFieldValue)
+                    .filter(Boolean)
+                    .filter((value, index, all) => all.indexOf(value) === index)
+                    .join(", ")
+            };
+
+            const releaseDate = bibFieldValue(book.release_date).slice(0, 10);
+            const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releaseDate);
+            if (dateMatch) {
+                values.month = dateMatch[2];
+                values.year = dateMatch[1];
+            }
+
+            const fieldOrder = [
+                "image", "abstract", "address", "author", "edition", "editor",
+                "isbn", "lcc", "location", "month", "annote", "pages",
+                "publisher", "series", "title", "year", "keywords"
+            ];
+            const fields = fieldOrder.map(name =>
+                `    ${name} = {${escapeBibTeX(bibFieldValue(values[name]))}}`
+            );
+
+            const rawKey = book.id ?? book.bookpedia_id ?? book.title ?? "book";
+            const entryKey = String(rawKey).trim().replace(/[^a-zA-Z0-9:._-]/g, "_") || "book";
+            return `@book{${entryKey},\n${fields.join(",\n")}\n}`;
+        }
+
+        function titleBasedBibFilename(title) {
+            const safeTitle = String(title || "Untitled")
+                .trim()
+                .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
+                .replace(/\s+/g, " ")
+                .replace(/[. ]+$/g, "")
+                .slice(0, 120);
+            return `${safeTitle || "Untitled"}.bib`;
+        }
+
+        function downloadBibTeX(books, filename) {
+            const entries = books.map(makeBibTeXEntry);
+            const bibText = entries.join("\n\n") + "\n";
+            const blob = new Blob([bibText], { type: "application/x-bibtex;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        async function exportLibraryBib() {
+            if (isSqlMode()) return;
+
+            const button = document.getElementById("export-bib-button");
+            const originalLabel = button.textContent;
+            button.disabled = true;
+            button.textContent = "Exporting...";
+
+            try {
+                // Export the complete result set for the current normal search.
+                // Unlike /api/books, this endpoint intentionally has no 500-row cap.
+                const selectedSearchFields = Array.from(
+                    document.querySelectorAll(".search-field-checkbox:checked")
+                ).map(checkbox => checkbox.value);
+                const params = new URLSearchParams({
+                    q: document.getElementById("search").value,
+                    sort_by: document.getElementById("sortBy").value,
+                    order: sortOrder,
+                    search_fields: selectedSearchFields.join(",")
+                });
+
+                const response = await fetch("/api/books/search-export?" + params.toString());
+                if (!response.ok) {
+                    throw new Error(`Could not export search results (HTTP ${response.status}).`);
+                }
+                const books = await response.json();
+                if (!Array.isArray(books) || books.length === 0) {
+                    alert("There are no books in the current search results to export.");
+                    return;
+                }
+                if (books.length > 500) {
+                    alert(`Warning: ${books.length} books match this search. The on-screen list displays at most 500, but the BibTeX export will include all ${books.length}.`);
+                }
+                const date = new Date().toISOString().slice(0, 10);
+                downloadBibTeX(books, `bookpedia-search-results-${date}.bib`);
+            } catch (error) {
+                alert(error.message || "Could not export the search results as BibTeX.");
+            } finally {
+                button.disabled = false;
+                button.textContent = originalLabel;
+            }
+        }
+
+        function exportCurrentBookBib() {
+            if (!editingId) return;
+
+            // Read the current Book Details form values so edits made in the
+            // open form are included in this single-book export.
+            const numberValue = document.getElementById("pages").value;
+            const book = {
+                ...(editingBook || {}),
+                id: editingId,
+                title: document.getElementById("title").value.trim(),
+                author: optionalValue("author"),
+                publisher: optionalValue("publisher"),
+                publishing_house: optionalValue("publishing_house"),
+                series: optionalValue("series"),
+                edition: optionalValue("edition"),
+                format: optionalValue("format"),
+                release_date: optionalValue("release_date"),
+                genre: optionalValue("genre"),
+                pages: numberValue ? Number.parseInt(numberValue, 10) : null,
+                isbn: optionalValue("isbn"),
+                topics: optionalValue("topics"),
+                comments: optionalValue("comments"),
+                summary: optionalValue("summary")
+            };
+
+            downloadBibTeX([book], titleBasedBibFilename(book.title));
+        }
 
         function closeModal() {
 
